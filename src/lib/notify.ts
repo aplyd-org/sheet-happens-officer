@@ -55,7 +55,7 @@ export async function logAction(
     actorId: string;
     /** Null for CRM records that belong to no project (organisations, contacts, notes). */
     projectId: string | null;
-    targetType: "task" | "project" | "section" | "member" | "deal" | "organisation" | "contact" | "note";
+    targetType: "task" | "project" | "section" | "member" | "deal" | "organisation" | "contact" | "note" | "plan";
     targetId: string;
     action: string;
     before?: unknown;

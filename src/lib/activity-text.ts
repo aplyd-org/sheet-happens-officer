@@ -44,6 +44,8 @@ export function idsIn(a: { beforeState: unknown; afterState: unknown; targetId: 
   return [...out];
 }
 
+const dayText = (v: unknown, now: Date) => shortDay(v, now) ?? "no date";
+
 function person(names: Names, id: unknown) {
   return typeof id === "string" && id ? names.get(id) ?? "someone no longer on the project" : "no one";
 }
@@ -126,6 +128,28 @@ export function sentence(a: Row, names: Names, now = new Date()): string {
     case "tasks.collaborations_dropped": return "took a person off tasks as a collaborator";
     case "tasks.approver_reassigned": return "moved a person's approver duties to the Leader";
     case "undo": return `undid ${q(String(f.label ?? "an action").toLowerCase())}`;
+    // Timeline (project plan)
+    case "plan.phase_added": return `added the phase ${q(String(f.name ?? ""))}`;
+    case "plan.phase_updated": return b.name !== f.name ? `renamed the phase ${q(String(b.name ?? ""))} to ${q(String(f.name ?? ""))}` : `changed the dates of the phase ${q(String(f.name ?? ""))} to ${dayText(f.startDate, now)} – ${dayText(f.endDate, now)}`;
+    case "plan.phase_removed": return `removed the phase ${q(String(b.name ?? ""))}`;
+    case "plan.workstream_added": return `added the workstream ${q(String(f.name ?? ""))}`;
+    case "plan.workstream_updated": return b.name !== f.name ? `renamed the workstream ${q(String(b.name ?? ""))} to ${q(String(f.name ?? ""))}` : `changed the workstream ${q(String(f.name ?? ""))}`;
+    case "plan.workstream_removed": return `removed the workstream ${q(String(b.name ?? ""))}`;
+    case "plan.deliverable_added": return `added the deliverable ${q(String(f.name ?? ""))}, due ${dayText(f.dueDate, now)}`;
+    case "plan.deliverable_updated": return `changed the deliverable ${q(String(f.name ?? b.name ?? ""))}`;
+    case "plan.deliverable_delivered": return `marked the deliverable ${q(String(f.name ?? ""))} delivered`;
+    case "plan.deliverable_reopened": return `marked the deliverable ${q(String(f.name ?? ""))} not delivered`;
+    case "plan.deliverable_removed": return `removed the deliverable ${q(String(b.name ?? ""))}`;
+    case "plan.micro_added": return `planned the micro achievement ${q(String(f.title ?? ""))} for the week of ${dayText(f.weekStart, now)}`;
+    case "plan.micro_updated": return b.title !== f.title ? `renamed the micro achievement ${q(String(b.title ?? ""))} to ${q(String(f.title ?? ""))}` : b.ownerId !== f.ownerId ? `made ${person(names, f.ownerId)} the owner of ${q(String(f.title ?? ""))}` : `changed the micro achievement ${q(String(f.title ?? ""))}`;
+    case "plan.micro_done": return `marked the micro achievement ${q(String(f.title ?? ""))} done`;
+    case "plan.micro_reopened": return `marked the micro achievement ${q(String(f.title ?? ""))} not done`;
+    case "plan.micro_postponed": return `postponed the micro achievement ${q(String(f.title ?? ""))} to the week of ${dayText(f.weekStart, now)}`;
+    case "plan.micro_moved": return `moved the micro achievement ${q(String(f.title ?? ""))} to the week of ${dayText(f.weekStart, now)}`;
+    case "plan.micro_removed": return `removed the micro achievement ${q(String(b.title ?? ""))}`;
+    case "task.plan_changed": return b.microAchievementId !== f.microAchievementId
+      ? (f.microAchievementId ? `put ${T} under a micro achievement` : `took ${T} out of the plan`)
+      : `changed the hours on ${T}`;
     default: return "made a change";
   }
 }

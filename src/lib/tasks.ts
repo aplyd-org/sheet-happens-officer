@@ -60,6 +60,9 @@ export function present(t: TaskRow, viewer?: { id: string; role: Role }) {
     previousAssigneeId: t.previousAssigneeId,
     createdById: t.createdById,
     subtasks: { total: t.subtasks.length, open: t.subtasks.filter((s) => !s.completedAt).length },
+    microAchievementId: t.microAchievementId,
+    plannedHours: t.plannedHours,
+    actualHours: t.actualHours,
     updatedAt: t.updatedAt,
     ...(viewer ? { canClose: canClose(viewer.id, viewer.role, t) } : {}),
   };
@@ -126,6 +129,8 @@ export async function createTask(
     title: string; description?: string | null; dueDate?: string | null; priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
     sectionId?: string; parentId?: string; assigneeId?: string; approverId?: string; collaboratorIds?: string[];
     addAssigneeToProject?: boolean; addCollaboratorsToProject?: string[];
+    // Timeline: the micro achievement this task delivers, and the hours planned for it.
+    microAchievementId?: string | null; plannedHours?: number | null;
   },
 ) {
   const a = await projectAccess(user, projectId, { write: true });
@@ -170,6 +175,11 @@ export async function createTask(
     }
     const collaboratorIds = [...new Set(input.collaboratorIds ?? [])];
     for (const c of collaboratorIds) await requireMember(tx, projectId, c);
+    if (input.microAchievementId) {
+      if (input.parentId) throw new ApiError(400, "Subtasks follow their parent task in the plan.");
+      const ma = await tx.microAchievement.findFirst({ where: { id: input.microAchievementId, projectId }, select: { id: true } });
+      if (!ma) throw notFound("Micro achievement");
+    }
 
     const created = await tx.task.create({
       data: {
@@ -184,6 +194,8 @@ export async function createTask(
         assigneeId,
         approverId: input.approverId ?? null,
         createdById: user.id,
+        microAchievementId: input.microAchievementId ?? null,
+        plannedHours: input.plannedHours ?? null,
         collaborators: { create: collaboratorIds.map((userId) => ({ userId })) },
       },
     });
@@ -191,7 +203,7 @@ export async function createTask(
     await notify(tx, collaboratorIds, "COLLABORATOR_ADDED", { actorId: user.id, taskId: created.id, projectId, data: { title: created.title } });
     await notify(tx, [input.approverId], "APPROVER_NAMED", { actorId: user.id, taskId: created.id, projectId, data: { title: created.title } });
     if (input.approverId) await auditTx(tx, "APPROVER_CHANGED", { actorId: user.id, targetType: "task", targetId: created.id, data: { projectId, approverId: input.approverId, when: "created" } });
-    await logAction(tx, { actorId: user.id, projectId, targetType: "task", targetId: created.id, action: "task.created", after: { title: created.title, assigneeId, sectionId, parentId: input.parentId ?? null } });
+    await logAction(tx, { actorId: user.id, projectId, targetType: "task", targetId: created.id, action: "task.created", after: { title: created.title, assigneeId, sectionId, parentId: input.parentId ?? null, ...(input.microAchievementId ? { microAchievementId: input.microAchievementId } : {}) } });
     return created.id;
   });
 }

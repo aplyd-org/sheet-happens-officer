@@ -50,74 +50,75 @@ enum ChatRole {
 }
 
 model Workspace {
-  id            String         @id @default(cuid())
-  name          String
-  createdAt     DateTime       @default(now())
-  users         User[]
-  projects      Project[]
-  tasks         Task[]
-  organisations Organisation[]
-  contacts      Contact[]
-  notes         Note[]
+  id                String                @id @default(cuid())
+  name              String
+  createdAt         DateTime              @default(now())
+  users             User[]
+  projects          Project[]
+  tasks             Task[]
+  organisations     Organisation[]
+  contacts          Contact[]
+  notes             Note[]
   additionalMembers WorkspaceMembership[]
 }
 
 model User {
-  id                 String    @id @default(cuid())
-  workspaceId        String
-  workspace          Workspace @relation(fields: [workspaceId], references: [id])
-  email              String    @unique
-  name               String
-  passwordHash       String
-  emailVerifiedAt    DateTime?
-  orgRole            OrgRole   @default(MEMBER)
-  deactivatedAt      DateTime?
+  id                    String    @id @default(cuid())
+  workspaceId           String
+  workspace             Workspace @relation(fields: [workspaceId], references: [id])
+  email                 String    @unique
+  name                  String
+  passwordHash          String
+  emailVerifiedAt       DateTime?
+  orgRole               OrgRole   @default(MEMBER)
+  deactivatedAt         DateTime?
   // SHO-US-15.3: set when a Super Admin issued the password; cleared when the person sets their own.
-  tempPasswordAt     DateTime?
-  conciergeHidden    Boolean   @default(false)
-  voiceNoticeAckedAt DateTime?
-  compactRows        Boolean   @default(false)
+  tempPasswordAt        DateTime?
+  conciergeHidden       Boolean   @default(false)
+  voiceNoticeAckedAt    DateTime?
+  compactRows           Boolean   @default(false)
   // SHO-US-14.4: when the start guide on My tasks was dismissed. Server side, so it stays gone on every device.
   startGuideDismissedAt DateTime?
-  createdAt          DateTime  @default(now())
+  createdAt             DateTime  @default(now())
 
-  additionalWorkspaces WorkspaceMembership[]
-  workspaceSelections SessionWorkspace[]
-  memberships         ProjectMember[]
-  assignedTasks       Task[]             @relation("TaskAssignee")
-  approvingTasks      Task[]             @relation("TaskApprover")
-  previouslyAssigned  Task[]             @relation("TaskPreviousAssignee")
-  createdTasks        Task[]             @relation("TaskCreator")
-  deletedTasks        Task[]             @relation("TaskDeleter")
-  collaborations      TaskCollaborator[]
-  sessions            Session[]
-  authTokens          AuthToken[]
-  notifications       Notification[]     @relation("NotificationRecipient")
-  notificationsCaused Notification[]     @relation("NotificationActor")
-  actionLogs          ActionLog[]        @relation("ActionActor")
-  actionsUndone       ActionLog[]        @relation("ActionUndoneBy")
-  auditLogs           AuditLog[]
-  chatMessages        ChatMessage[]
-  modelUsage          ModelUsage[]
-  savedViews          SavedView[]
-  authoredComments    Comment[]          @relation("CommentAuthor")
+  additionalWorkspaces   WorkspaceMembership[]
+  workspaceSelections    SessionWorkspace[]
+  memberships            ProjectMember[]
+  assignedTasks          Task[]                @relation("TaskAssignee")
+  approvingTasks         Task[]                @relation("TaskApprover")
+  previouslyAssigned     Task[]                @relation("TaskPreviousAssignee")
+  createdTasks           Task[]                @relation("TaskCreator")
+  deletedTasks           Task[]                @relation("TaskDeleter")
+  collaborations         TaskCollaborator[]
+  sessions               Session[]
+  authTokens             AuthToken[]
+  notifications          Notification[]        @relation("NotificationRecipient")
+  notificationsCaused    Notification[]        @relation("NotificationActor")
+  actionLogs             ActionLog[]           @relation("ActionActor")
+  actionsUndone          ActionLog[]           @relation("ActionUndoneBy")
+  auditLogs              AuditLog[]
+  chatMessages           ChatMessage[]
+  modelUsage             ModelUsage[]
+  savedViews             SavedView[]
+  authoredComments       Comment[]             @relation("CommentAuthor")
+  ownedMicroAchievements MicroAchievement[]    @relation("MicroAchievementOwner")
 
   @@index([workspaceId])
 }
 
 model Session {
-  id         String    @id @default(cuid())
-  userId     String
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tokenHash  String    @unique
+  id                 String              @id @default(cuid())
+  userId             String
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash          String              @unique
   // Fixed 30 days from sign-in; not extended by use.
-  expiresAt  DateTime
-  revokedAt  DateTime?
+  expiresAt          DateTime
+  revokedAt          DateTime?
   // Shown on Profile as "Chrome on Mac · last active" (SHO-US-1.6).
-  userAgent  String?
-  lastSeenAt DateTime  @default(now())
-  createdAt  DateTime  @default(now())
-  centralLink CentralSessionLink?
+  userAgent          String?
+  lastSeenAt         DateTime            @default(now())
+  createdAt          DateTime            @default(now())
+  centralLink        CentralSessionLink?
   workspaceSelection SessionWorkspace?
 
   @@unique([id, userId])
@@ -149,40 +150,45 @@ model LoginAttempt {
 }
 
 model Project {
-  id             String          @id @default(cuid())
-  workspaceId    String
-  workspace      Workspace       @relation(fields: [workspaceId], references: [id])
-  name           String
-  description    String?
-  archivedAt     DateTime?
-  deletedAt      DateTime?
+  id                        String             @id @default(cuid())
+  workspaceId               String
+  workspace                 Workspace          @relation(fields: [workspaceId], references: [id])
+  name                      String
+  description               String?
+  archivedAt                DateTime?
+  deletedAt                 DateTime?
   deletedPreviousArchivedAt DateTime?
-  isVertical     Boolean         @default(false)
-  verticalId     String?
-  vertical       Project?        @relation("ProjectVertical", fields: [verticalId], references: [id], onDelete: SetNull)
-  deliveryProjects Project[]      @relation("ProjectVertical")
+  isVertical                Boolean            @default(false)
+  verticalId                String?
+  vertical                  Project?           @relation("ProjectVertical", fields: [verticalId], references: [id], onDelete: SetNull)
+  deliveryProjects          Project[]          @relation("ProjectVertical")
   // CRM (SHO-E10). The column default keeps the previous build working: a project created
   // by the old code is a plain Project. A null pipeline/stage means "Active" (type Project).
-  typeId         String          @default("wst_project")
-  type           WorkstreamType  @relation(fields: [typeId], references: [id])
-  pipelineId     String?
-  pipeline       Pipeline?       @relation(fields: [pipelineId], references: [id])
-  stageId        String?
-  stage          Stage?          @relation(fields: [stageId], references: [id])
-  stageReason    String?
-  stageChangedAt DateTime?
-  deal           DealDetails?
-  parties        DealParty[]
-  notes          Note[]
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  members        ProjectMember[]
-  sections       Section[]
-  tasks          Task[]
-  actionLogs     ActionLog[]
-  savedViews     SavedView[]
-  holySheetLinks HolySheetLink[]
-  holySheetDefault HolySheetDefault?
+  typeId                    String             @default("wst_project")
+  type                      WorkstreamType     @relation(fields: [typeId], references: [id])
+  pipelineId                String?
+  pipeline                  Pipeline?          @relation(fields: [pipelineId], references: [id])
+  stageId                   String?
+  stage                     Stage?             @relation(fields: [stageId], references: [id])
+  stageReason               String?
+  stageChangedAt            DateTime?
+  deal                      DealDetails?
+  parties                   DealParty[]
+  notes                     Note[]
+  createdAt                 DateTime           @default(now())
+  updatedAt                 DateTime           @updatedAt
+  members                   ProjectMember[]
+  sections                  Section[]
+  tasks                     Task[]
+  actionLogs                ActionLog[]
+  savedViews                SavedView[]
+  holySheetLinks            HolySheetLink[]
+  holySheetDefault          HolySheetDefault?
+  // Timeline (project plan): phases, workstreams, deliverables and micro achievements.
+  planPhases                PlanPhase[]
+  planWorkstreams           PlanWorkstream[]
+  planDeliverables          PlanDeliverable[]
+  microAchievements         MicroAchievement[]
 
   @@index([workspaceId])
   @@index([typeId])
@@ -192,20 +198,22 @@ model Project {
 
 // Document identity only: titles, content and grants remain in Holy Sheet.
 model HolySheetLink {
-  id String @id @default(cuid())
+  id        String   @id @default(cuid())
   projectId String
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  taskId String?
-  task Task? @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  taskId    String?
+  task      Task?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
   originKey String
-  pageId String
+  pageId    String
   createdAt DateTime @default(now())
+
   @@unique([projectId, originKey, pageId])
 }
+
 model HolySheetDefault {
-  projectId String @id
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  spaceId String
+  projectId String  @id
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  spaceId   String
 }
 
 model ProjectMember {
@@ -235,7 +243,7 @@ model Section {
 }
 
 model Task {
-  holySheetLinks HolySheetLink[]
+  holySheetLinks     HolySheetLink[]
   id                 String             @id @default(cuid())
   workspaceId        String
   workspace          Workspace          @relation(fields: [workspaceId], references: [id])
@@ -271,6 +279,11 @@ model Task {
   previousSectionId  String?
   // CRM (SHO-US-13.2): a task flagged as an early idea.
   isIdea             Boolean            @default(false)
+  // Timeline: the micro achievement this task delivers (optional), and hours planned / taken (optional).
+  microAchievementId String?
+  microAchievement   MicroAchievement?  @relation(fields: [microAchievementId], references: [id], onDelete: SetNull)
+  plannedHours       Float?
+  actualHours        Float?
   links              TaskLink[]
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
@@ -284,6 +297,7 @@ model Task {
   @@index([assigneeId])
   @@index([approverId])
   @@index([deletedAt])
+  @@index([microAchievementId])
 }
 
 // A conversation on a task (SHO-US-19.1). Soft-deleted; purged with the task.
@@ -519,27 +533,27 @@ model Stage {
 }
 
 model DealDetails {
-  projectId          String    @id
-  project            Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  projectId          String           @id
+  project            Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   workspaceId        String
   whyPursue          String
   need               String?
   serviceLine        String?
   // Unknown stays null; it is never stored as zero.
-  value              Decimal?  @db.Decimal(16, 2)
+  value              Decimal?         @db.Decimal(16, 2)
   currency           Currency?
   probability        Int?
   opportunityType    OpportunityType?
   athenaEntity       AthenaEntity?
-  netFeeRevenueUsd   Decimal?  @db.Decimal(15, 2)
+  netFeeRevenueUsd   Decimal?         @db.Decimal(15, 2)
   partner            String?
   athenaRole         AthenaRole?
-  budgetUsd          Decimal?  @db.Decimal(15, 2)
-  pwinAdjustedNfrUsd Decimal?  @db.Decimal(15, 2)
-  expectedClose      DateTime? @db.Date
+  budgetUsd          Decimal?         @db.Decimal(15, 2)
+  pwinAdjustedNfrUsd Decimal?         @db.Decimal(15, 2)
+  expectedClose      DateTime?        @db.Date
   introducedBy       String?
-  submissionDeadline DateTime? @db.Date
-  createdAt          DateTime  @default(now())
+  submissionDeadline DateTime?        @db.Date
+  createdAt          DateTime         @default(now())
 
   @@index([workspaceId])
 }
@@ -695,16 +709,16 @@ model SuiteGrant {
 }
 
 model CentralSessionLink {
-  sessionId String @id
-  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  subject String
+  sessionId  String   @id
+  session    Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  subject    String
   sessionUid String
-  createdAt DateTime @default(now())
+  createdAt  DateTime @default(now())
 }
 
 // Private connector idempotency/audit evidence; not an authorization source.
 model PortalOrgRoleReceipt {
-  id          String @id @db.Uuid
+  id          String   @id @db.Uuid
   actorId     String
   targetId    String
   workspaceId String
@@ -715,16 +729,17 @@ model PortalOrgRoleReceipt {
 // Original User.workspaceId/orgRole remain the original workspace authority.
 // These are additional memberships only; no identity cloning or home reassignment.
 model WorkspaceMembership {
-  userId String
+  userId      String
   workspaceId String
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
-  role OrgRole @default(MEMBER)
-  generation Int @default(1)
-  revokedAt DateTime?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now())
-  selections SessionWorkspace[]
+  user        User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  workspace   Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  role        OrgRole            @default(MEMBER)
+  generation  Int                @default(1)
+  revokedAt   DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @default(now())
+  selections  SessionWorkspace[]
+
   @@id([userId, workspaceId])
   @@index([workspaceId, revokedAt])
 }
@@ -732,22 +747,112 @@ model WorkspaceMembership {
 // A selection is server-side and tied to the exact native session and member.
 // Old generations deliberately remain invalid after revoke and regrant.
 model SessionWorkspace {
-  sessionId String @id
-  userId String
+  sessionId   String              @id
+  userId      String
   workspaceId String
-  generation Int
-  selectedAt DateTime @default(now())
-  session Session @relation(fields: [sessionId, userId], references: [id, userId], onDelete: Cascade)
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
-  membership WorkspaceMembership @relation(fields: [userId, workspaceId], references: [userId, workspaceId], onDelete: Restrict)
+  generation  Int
+  selectedAt  DateTime            @default(now())
+  session     Session             @relation(fields: [sessionId, userId], references: [id, userId], onDelete: Cascade)
+  user        User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  membership  WorkspaceMembership @relation(fields: [userId, workspaceId], references: [userId, workspaceId], onDelete: Restrict)
+
   @@unique([sessionId, userId])
 }
 
 model PortalWorkspaceReceipt {
-  id String @id
-  actorId String
-  targetId String
+  id          String   @id
+  actorId     String
+  targetId    String
   workspaceId String
-  result Json
-  createdAt DateTime @default(now())
+  result      Json
+  createdAt   DateTime @default(now())
+}
+
+// ---------------------------------------------------------------- Timeline (project plan)
+// Standard names: Project > Phase > Workstream > (Deliverable = dated marker) > Micro achievement > Task.
+// Dates are India calendar days stored like Task.dueDate (midnight India time).
+
+/**
+ * A stretch of the project, drawn as a band across the top of the Timeline.
+ */
+model PlanPhase {
+  id          String           @id @default(cuid())
+  projectId   String
+  project     Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name        String
+  startDate   DateTime
+  endDate     DateTime
+  position    Int              @default(0)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  workstreams PlanWorkstream[]
+
+  @@index([projectId, position])
+}
+
+/**
+ * A broad category of work: one row on the Timeline, running across weeks.
+ */
+model PlanWorkstream {
+  id                String             @id @default(cuid())
+  projectId         String
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phaseId           String?
+  phase             PlanPhase?         @relation(fields: [phaseId], references: [id], onDelete: SetNull)
+  name              String
+  startDate         DateTime?
+  endDate           DateTime?
+  position          Int                @default(0)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  deliverables      PlanDeliverable[]
+  microAchievements MicroAchievement[]
+
+  @@index([projectId, position])
+}
+
+/**
+ * A dated marker on a workstream: something handed over. Delivered when marked, optionally with a link as proof.
+ */
+model PlanDeliverable {
+  id           String         @id @default(cuid())
+  projectId    String
+  project      Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  workstreamId String
+  workstream   PlanWorkstream @relation(fields: [workstreamId], references: [id], onDelete: Cascade)
+  name         String
+  dueDate      DateTime
+  deliveredAt  DateTime?
+  proofUrl     String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([projectId])
+  @@index([workstreamId])
+}
+
+/**
+ * A small result committed for exactly one week (Monday to Sunday) under a workstream. Tasks deliver it.
+ */
+model MicroAchievement {
+  id               String         @id @default(cuid())
+  projectId        String
+  project          Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  workstreamId     String
+  workstream       PlanWorkstream @relation(fields: [workstreamId], references: [id], onDelete: Cascade)
+  title            String
+  // Monday of the week it is due in now, and of the week it was first planned for. Later than planned = postponed.
+  weekStart        DateTime
+  plannedWeekStart DateTime
+  ownerId          String?
+  owner            User?          @relation("MicroAchievementOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  completedAt      DateTime?
+  position         Float          @default(0)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  tasks            Task[]
+
+  @@index([projectId, weekStart])
+  @@index([workstreamId])
+  @@index([ownerId])
 }
