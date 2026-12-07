@@ -133,10 +133,16 @@ export function sentence(a: Row, names: Names, now = new Date()): string {
     case "plan.phase_updated": return b.name !== f.name ? `renamed the phase ${q(String(b.name ?? ""))} to ${q(String(f.name ?? ""))}` : `changed the dates of the phase ${q(String(f.name ?? ""))} to ${dayText(f.startDate, now)} – ${dayText(f.endDate, now)}`;
     case "plan.phase_removed": return `removed the phase ${q(String(b.name ?? ""))}`;
     case "plan.workstream_added": return `added the workstream ${q(String(f.name ?? ""))}`;
-    case "plan.workstream_updated": return b.name !== f.name ? `renamed the workstream ${q(String(b.name ?? ""))} to ${q(String(f.name ?? ""))}` : `changed the workstream ${q(String(f.name ?? ""))}`;
+    case "plan.workstream_updated": return b.name !== f.name ? `renamed the workstream ${q(String(b.name ?? ""))} to ${q(String(f.name ?? ""))}`
+      : b.startDate !== f.startDate || b.endDate !== f.endDate ? (f.startDate && f.endDate ? `changed the dates of the workstream ${q(String(f.name ?? ""))} to ${dayText(f.startDate, now)} – ${dayText(f.endDate, now)}` : `let the workstream ${q(String(f.name ?? ""))} follow its micro achievements`)
+        : b.phaseId !== f.phaseId ? `moved the workstream ${q(String(f.name ?? ""))} to another phase`
+          : "position" in f ? `moved the workstream ${q(String(f.name ?? ""))} ${Number(f.position) < Number(b.position ?? f.position) ? "up" : "down"}` : `changed the workstream ${q(String(f.name ?? ""))}`;
     case "plan.workstream_removed": return `removed the workstream ${q(String(b.name ?? ""))}`;
     case "plan.deliverable_added": return `added the deliverable ${q(String(f.name ?? ""))}, due ${dayText(f.dueDate, now)}`;
-    case "plan.deliverable_updated": return `changed the deliverable ${q(String(f.name ?? b.name ?? ""))}`;
+    case "plan.deliverable_updated": return b.name !== f.name ? `renamed the deliverable ${q(String(b.name ?? ""))} to ${q(String(f.name ?? ""))}`
+      : b.dueDate !== f.dueDate ? `moved the deliverable ${q(String(f.name ?? ""))} to ${dayText(f.dueDate, now)}`
+        : b.proofUrl !== f.proofUrl ? (f.proofUrl ? `added a link to the deliverable ${q(String(f.name ?? ""))}` : `removed the link from the deliverable ${q(String(f.name ?? ""))}`)
+          : `changed the deliverable ${q(String(f.name ?? ""))}`;
     case "plan.deliverable_delivered": return `marked the deliverable ${q(String(f.name ?? ""))} delivered`;
     case "plan.deliverable_reopened": return `marked the deliverable ${q(String(f.name ?? ""))} not delivered`;
     case "plan.deliverable_removed": return `removed the deliverable ${q(String(b.name ?? ""))}`;

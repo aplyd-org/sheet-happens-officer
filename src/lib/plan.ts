@@ -205,7 +205,7 @@ export async function updateWorkstream(user: Actor, id: string, input: { name?: 
     }
     await tx.planWorkstream.update({ where: { id }, data: { name: input.name ?? w.name, phaseId, startDate: s, endDate: e } });
     await log(tx, user, w.projectId, id, "plan.workstream_updated",
-      { name: w.name, phaseId: w.phaseId, startDate: day(w.startDate), endDate: day(w.endDate) },
+      { name: w.name, phaseId: w.phaseId, startDate: day(w.startDate), endDate: day(w.endDate), position: w.position },
       { name: input.name ?? w.name, phaseId, startDate: day(s), endDate: day(e), ...(input.position !== undefined ? { position: input.position } : {}) });
   });
 }
