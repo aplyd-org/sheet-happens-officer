@@ -4,15 +4,17 @@ import { useState } from "react";
 import { ROLE, api, useGet } from "@/components/api";
 import { Confirm, LoadFailed, Skeleton } from "@/components/ui";
 import { Page, useMe } from "../Shell";
+import { groupByVertical } from "./vertical-groups";
 import "./projects.css";
 
 type Pr = { id: string; name: string; description: string | null; archived: boolean; isVertical?: boolean; vertical?: { id: string; name: string; retired: boolean } | null; leader: { id: string; name: string } | null; openTasks: number; role: string | null; myRole: string | null };
 
-function Card({ p, admin }: { p: Pr; admin: boolean }) {
+// inGroup: the card sits under its vertical's heading, so the vertical name is not repeated on the card.
+function Card({ p, admin, inGroup = false }: { p: Pr; admin: boolean; inGroup?: boolean }) {
   return (
     <Link href={`/projects/${p.id}`} className="card pcard">
       <h2>{p.name}</h2>
-      <span className="project-classification">{p.isVertical ? "Vertical board" : p.vertical ? `${p.vertical.name}${p.vertical.retired ? " (retired)" : ""}` : "Unclassified delivery project"}</span>
+      {!inGroup && <span className="project-classification">{p.isVertical ? "Vertical board" : p.vertical ? `${p.vertical.name}${p.vertical.retired ? " (retired)" : ""}` : "Unclassified delivery project"}</span>}
       <p className="project-description">{p.description || "No description"}</p>
       <div className="project-footer">
         <div className="project-people">
@@ -55,6 +57,10 @@ export default function ProjectsView() {
   const admin = me.orgRole !== "MEMBER";
   const [kind, setKind] = useState<"delivery" | "vertical">("delivery");
   const [verticalFilter, setVerticalFilter] = useState("");
+  // Delivery projects open grouped by vertical; "None" brings back the single grid.
+  const [groupBy, setGroupBy] = useState<"vertical" | "none">("vertical");
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const fold = (key: string) => setFolded((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   const vocabulary = useGet<{ verticals: { id: string; name: string; retired: boolean }[]; suggestions: string[] }>("/api/verticals");
   const [newVertical, setNewVertical] = useState(false);
   const [verticalName, setVerticalName] = useState("");
@@ -70,6 +76,7 @@ export default function ProjectsView() {
   const show = (l: Pr[] | undefined) => (l ?? []).filter((p) => (all || p.myRole) && (!!p.isVertical === (kind === "vertical")) && (kind === "vertical" || !verticalFilter || (verticalFilter === "unclassified" ? !p.vertical : p.vertical?.id === verticalFilter)));
   const active = show(live.data?.projects);
   const archived = show(old.data?.projects);
+  const grouped = kind === "delivery" && groupBy === "vertical";
   return (
     <Page title="Projects" sub="Delivery work and vertical boards"
       actions={
@@ -90,7 +97,13 @@ export default function ProjectsView() {
           </div>}
           {live.data && <span className="hint" role="status">{active.length} {kind === "vertical" ? (active.length === 1 ? "board" : "boards") : (active.length === 1 ? "project" : "projects")}</span>}
         </div>
-      {kind === "delivery" && <label className="projects-filter">Vertical <select value={verticalFilter} onChange={e => setVerticalFilter(e.target.value)}><option value="">All verticals</option><option value="unclassified">Unclassified</option>{vocabulary.data?.verticals?.map(v => <option key={v.id} value={v.id}>{v.name}{v.retired ? " (retired)" : ""}</option>)}</select></label>}
+      {kind === "delivery" && <div className="projects-scope">
+        <div className="projects-filter projects-groupby"><span id="group-by-label">Group by</span><div className="seg" role="group" aria-labelledby="group-by-label">
+          <button aria-pressed={groupBy === "vertical"} onClick={() => setGroupBy("vertical")}>Vertical</button>
+          <button aria-pressed={groupBy === "none"} onClick={() => setGroupBy("none")}>None</button>
+        </div></div>
+      <label className="projects-filter">Vertical <select value={verticalFilter} onChange={e => setVerticalFilter(e.target.value)}><option value="">All verticals</option><option value="unclassified">Unclassified</option>{vocabulary.data?.verticals?.map(v => <option key={v.id} value={v.id}>{v.name}{v.retired ? " (retired)" : ""}</option>)}</select></label>
+      </div>}
       </div>
       {kind === "vertical" && <p className="projects-helper">Ongoing work, organised by function.</p>}
       <details className="projects-help"><summary>About verticals and access</summary><p>Verticals hold ongoing functional work; delivery projects have their own boards. Classification never changes membership or access. Existing records remain Unclassified until explicitly linked.</p></details>
@@ -108,7 +121,23 @@ export default function ProjectsView() {
             : <><b>Ask a project Leader to add you.</b><br />Projects you are added to show up here. You can also create a project of your own.<Leaders /></>}
         </div>
       )}
-      <div className="cards">{active.map((p) => <Card key={p.id} p={p} admin={admin} />)}</div>
+      {grouped
+        ? groupByVertical(active).map((g) => {
+          const open = !folded.has(g.key);
+          return (
+            <section className="vertical-group" key={g.key} aria-labelledby={`vg-${g.key}`}>
+              <h2 className="grp vertical-group-head">
+                <button id={`vg-${g.key}`} aria-expanded={open} aria-controls={`vg-cards-${g.key}`} onClick={() => fold(g.key)}>
+                  <span className="vertical-group-chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
+                  {g.name}{g.retired ? " (retired)" : ""}
+                  <span className="vertical-group-count">· {g.projects.length} {g.projects.length === 1 ? "project" : "projects"}</span>
+                </button>
+              </h2>
+              {open && <div className="cards" id={`vg-cards-${g.key}`}>{g.projects.map((p) => <Card key={p.id} p={p} admin={admin} inGroup />)}</div>}
+            </section>
+          );
+        })
+        : <div className="cards">{active.map((p) => <Card key={p.id} p={p} admin={admin} />)}</div>}
       {archived.length > 0 && (
         <>
           <h2 className="grp">Archived (read-only) · {archived.length}</h2>
