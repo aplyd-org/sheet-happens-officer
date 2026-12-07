@@ -48,6 +48,12 @@ function useRemembered(key: string) {
   return [v, set] as const;
 }
 
+type DragPart = "move" | "start" | "end";
+type Drag = {
+  id: string; part: DragPart; unit: 1 | 7; px: number; startX: number; cx: number; cy: number; steps: number;
+  tip: (days: number) => string; commit: (days: number) => Promise<void>;
+};
+
 type Run = (method: string, path: string, body?: unknown, opts?: { onRefused?: (r: Res) => Promise<boolean> }) => Promise<Res | null>;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -72,6 +78,11 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Track: dragging a micro achievement moves it (late against its planned week). Edit plan: phases, workstreams and
+  // deliverables can be dragged and stretched too, and a moved micro achievement changes the plan itself.
+  const [mode, setMode] = useState<"track" | "edit">("track");
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const justDragged = useRef(false);
   const toggle = (set: Set<string>, setter: (s: Set<string>) => void, id: string) => {
     const n = new Set(set);
     if (n.has(id)) n.delete(id); else n.add(id);
@@ -96,6 +107,40 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
 
   const plan = g.data;
   const weeks = useMemo(() => (plan ? chartWeeks(plan) : []), [plan]);
+
+  // While something is held: follow the pointer in whole days (or weeks), then save once on release. Escape cancels.
+  const held = useRef<Drag | null>(null);
+  const holding = drag !== null;
+  useEffect(() => {
+    if (!holding) return;
+    const set = (d: Drag | null) => { held.current = d; setDrag(d); };
+    const move = (e: PointerEvent) => {
+      const d = held.current;
+      if (d) set({ ...d, cx: e.clientX, cy: e.clientY, steps: Math.round((e.clientX - d.startX) / (d.px * d.unit)) });
+    };
+    const up = () => {
+      const d = held.current;
+      set(null);
+      if (d && d.steps !== 0) {
+        // The click that follows a drag must not also open the dialog.
+        justDragged.current = true;
+        setTimeout(() => { justDragged.current = false; }, 0);
+        void d.commit(d.steps * d.unit);
+      }
+    };
+    const cancel = () => set(null);
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") cancel(); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key);
+    };
+  }, [holding]);
   if (!plan) {
     if (g.failed) return <LoadFailed onRetry={reload} />;
     if (g.error) return <div className="err" role="alert">{g.error}</div>;
@@ -110,6 +155,30 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
   const colW = Math.max(narrow ? 40 : 46, Math.floor(((wrapW || 1000) - labelW - 2) / n));
   const first0 = weeks[0];
   const x = (day: string) => xOfDay(first0, day, colW);
+  const editing = edit && mode === "edit";
+  /** Start holding something. `tip` says where it would land, `commit` saves the move in days. */
+  const hold = (e: React.PointerEvent, id: string, part: DragPart, unit: 1 | 7, tip: (days: number) => string, commit: (days: number) => unknown) => {
+    if (e.button !== 0 || busy) return;
+    e.stopPropagation();
+    const d: Drag = { id, part, unit, px: colW / 7, startX: e.clientX, cx: e.clientX, cy: e.clientY, steps: 0, tip, commit: async (days) => { await commit(days); } };
+    held.current = d;
+    setDrag(d);
+  };
+  /** How far a held thing's start and end have moved, in days. */
+  const moved = (id: string) => {
+    if (!drag || drag.id !== id) return { s: 0, e: 0 };
+    const d = drag.steps * drag.unit;
+    return { s: drag.part === "end" ? 0 : d, e: drag.part === "start" ? 0 : d };
+  };
+  const clickOk = () => !justDragged.current;
+  const range2 = (a: string, b: string) => `${dayLabel(a, thisYear)} – ${dayLabel(b, thisYear)}`;
+  /** New start and end after a move: a stretch never ends before it starts. */
+  const shifted = (start: string, end: string, part: DragPart, days: number) => {
+    let s2 = part === "end" ? start : addDaysTo(start, days);
+    let e2 = part === "start" ? end : addDaysTo(end, days);
+    if (e2 < s2) { if (part === "start") s2 = e2; else e2 = s2; }
+    return { s2, e2 };
+  };
   const thisYear = yearOf(plan.today);
   const nowIdx = weeks.indexOf(plan.thisWeek);
   const all = plan.workstreams.flatMap((w) => w.deliverables);
@@ -152,13 +221,30 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
       </div>
       <div className="tl-track">
         {plan.phases.map((p, i) => {
-          const left = x(p.startDate);
-          const width = Math.max(8, x(addDaysTo(p.endDate, 1)) - left);
+          const mv = moved(p.id);
+          const start = addDaysTo(p.startDate, mv.s);
+          const end = addDaysTo(p.endDate, mv.e);
+          const left = x(start);
+          const width = Math.max(8, x(addDaysTo(end < start ? start : end, 1)) - left);
           const tip = `${p.name} · ${dayLabel(p.startDate, thisYear)} – ${dayLabel(p.endDate, thisYear)}`;
           const style = { left, width, background: PHASE_COLOURS[i % PHASE_COLOURS.length], borderColor: PHASE_EDGES[i % PHASE_EDGES.length] };
-          return edit
-            ? <button key={p.id} className="tl-phase" style={style} title={tip} aria-label={`Phase ${tip}. Change it`} onClick={() => setDialog({ kind: "phase", phase: p })}><span>{p.name}</span></button>
-            : <div key={p.id} className="tl-phase" style={style} title={tip}><span>{p.name}</span></div>;
+          const save = (part: DragPart) => (days: number) => {
+            const { s2, e2 } = shifted(p.startDate, p.endDate, part, days);
+            return run("PATCH", `/api/plan/phases/${p.id}`, { startDate: s2, endDate: e2 });
+          };
+          const where = (part: DragPart) => (days: number) => { const { s2, e2 } = shifted(p.startDate, p.endDate, part, days); return `${p.name}: ${range2(s2, e2)}`; };
+          if (!edit) return <div key={p.id} className="tl-phase" style={style} title={tip}><span>{p.name}</span></div>;
+          return (
+            <button key={p.id} className={`tl-phase${editing ? " tl-drag" : ""}${drag?.id === p.id ? " tl-held" : ""}`} style={style}
+              title={editing ? `${tip}. Drag to move; drag an edge to change its start or end` : tip}
+              aria-label={`Phase ${tip}. Change it`}
+              onPointerDown={editing ? (e) => hold(e, p.id, "move", 1, where("move"), save("move")) : undefined}
+              onClick={() => { if (clickOk()) setDialog({ kind: "phase", phase: p }); }}>
+              {editing && <span className="tl-handle l" aria-hidden="true" onPointerDown={(e) => hold(e, p.id, "start", 1, where("start"), save("start"))} />}
+              <span>{p.name}</span>
+              {editing && <span className="tl-handle r" aria-hidden="true" onPointerDown={(e) => hold(e, p.id, "end", 1, where("end"), save("end"))} />}
+            </button>
+          );
         })}
       </div>
     </div>
@@ -173,6 +259,26 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
     const counts = weekCounts(w);
     const lateAny = w.microAchievements.some((m) => microState(m, plan.thisWeek) === "late");
     const allDone = w.microAchievements.length > 0 && w.microAchievements.every((m) => m.done);
+    let bar: React.ReactNode = null;
+    if (span) {
+      const mv = moved(w.id);
+      const s0 = addDaysTo(span.start, mv.s);
+      const e0 = addDaysTo(span.end, mv.e);
+      const save = (part: DragPart) => (days: number) => {
+        const { s2, e2 } = shifted(span.start, span.end, part, days);
+        return run("PATCH", `/api/plan/workstreams/${w.id}`, { startDate: s2, endDate: e2 });
+      };
+      const where = (part: DragPart) => (days: number) => { const { s2, e2 } = shifted(span.start, span.end, part, days); return `${w.name}: ${range2(s2, e2)}`; };
+      bar = (
+        <div className={`tl-bar${lateAny ? " late" : allDone ? " done" : ""}${editing ? " tl-drag" : ""}${drag?.id === w.id ? " tl-held" : ""}`}
+          style={{ left: x(s0), width: Math.max(10, x(addDaysTo(e0 < s0 ? s0 : e0, 1)) - x(s0)) }}
+          title={`${w.name} · ${range2(span.start, span.end)}${editing ? ". Drag to move; drag an edge to change its start or end" : ""}`}
+          onPointerDown={editing ? (e) => hold(e, w.id, "move", 1, where("move"), save("move")) : undefined}>
+          {editing && <span className="tl-handle l" aria-hidden="true" onPointerDown={(e) => hold(e, w.id, "start", 1, where("start"), save("start"))} />}
+          {editing && <span className="tl-handle r" aria-hidden="true" onPointerDown={(e) => hold(e, w.id, "end", 1, where("end"), save("end"))} />}
+        </div>
+      );
+    }
     rows.push(
       <div className={`tl-row tl-ws${open ? " open" : ""}`} key={w.id}>
         <div className="tl-label">
@@ -196,10 +302,7 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
           )}
         </div>
         <div className="tl-track">
-          {span && (
-            <div className={`tl-bar${lateAny ? " late" : allDone ? " done" : ""}`} style={{ left: x(span.start), width: Math.max(10, x(addDaysTo(span.end, 1)) - x(span.start)) }}
-              title={`${w.name} · ${dayLabel(span.start, thisYear)} – ${dayLabel(span.end, thisYear)}`} />
-          )}
+          {bar}
           {[...counts.entries()].map(([wk, c]) => {
             const state = c.done === c.total ? "done" : wk < plan.thisWeek ? "late" : wk === plan.thisWeek ? "now" : "later";
             return (
@@ -209,7 +312,11 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
               </button>
             );
           })}
-          <Diamonds list={w.deliverables} x={x} colW={colW} today={plan.today} thisYear={thisYear} edit={edit} onOpen={(d) => setDialog({ kind: "deliverable", ws: w, d })} />
+          <Diamonds list={w.deliverables} x={x} colW={colW} today={plan.today} thisYear={thisYear} edit={edit}
+            onOpen={(d) => { if (clickOk()) setDialog({ kind: "deliverable", ws: w, d }); }}
+            shift={(d) => moved(d.id).s} held={drag?.id ?? null}
+            onHold={editing ? (e, d) => hold(e, d.id, "move", 1, (days) => `${d.name}: due ${dayLabel(addDaysTo(d.dueDate, days), thisYear)}`,
+              (days) => run("PATCH", `/api/plan/deliverables/${d.id}`, { dueDate: addDaysTo(d.dueDate, days) })) : undefined} />
         </div>
       </div>,
     );
@@ -236,6 +343,9 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
       const doneTasks = m.tasks.filter((t) => t.done).length;
       const fact = late ? `${plural(late, "week")} late` : m.tasks.length ? `${doneTasks} of ${plural(m.tasks.length, "task")} done` : "";
       const canAct = edit && !m.done && m.weekStart <= plan.thisWeek;
+      const canMove = edit && (editing || !m.done);
+      const wk = addDaysTo(m.weekStart, moved(m.id).s);
+      const why = editing ? "Drag to another week to change the plan" : "Drag to another week to move it; it counts as late against the week first planned";
       rows.push(
         <div className={`tl-row tl-sub tl-micro${mOpen ? " open" : ""}`} key={m.id}>
           <div className="tl-label">
@@ -269,8 +379,12 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
             {m.plannedWeekStart !== m.weekStart && (
               <div className="tl-box ghost" style={{ left: x(m.plannedWeekStart) + 3, width: colW - 6 }} title={`First planned for the week of ${weekLabel(m.plannedWeekStart)}`} />
             )}
-            <div className={`tl-box ${st}`} style={{ left: x(m.weekStart) + 3, width: colW - 6 }}
-              title={`${m.title} · week of ${weekLabel(m.weekStart)} · ${st === "done" ? "done" : st === "late" ? "not done, its week has passed" : st === "now" ? "this week" : "planned"}`} />
+            {(
+                <div className={`tl-box ${st}${canMove ? " tl-drag" : ""}${drag?.id === m.id ? " tl-held" : ""}`} style={{ left: x(wk) + 3, width: colW - 6 }}
+                  title={`${m.title} · week of ${weekLabel(m.weekStart)} · ${st === "done" ? "done" : st === "late" ? "not done, its week has passed" : st === "now" ? "this week" : "planned"}${canMove ? `. ${why}` : ""}`}
+                  onPointerDown={canMove ? (e) => hold(e, m.id, "move", 7, (days) => `${m.title}: week of ${weekLabel(addDaysTo(m.weekStart, days))}`,
+                    (days) => run("PATCH", `/api/plan/micro-achievements/${m.id}`, { weekStart: addDaysTo(m.weekStart, days), replan: editing })) : undefined} />
+            )}
             {canAct && (
               <span className="tl-acts" style={{ left: x(m.weekStart) + colW + 4 }}>
                 <button className="btn ghost sm" disabled={busy} onClick={() => run("PATCH", `/api/plan/micro-achievements/${m.id}`, { done: true })}>Done</button>
@@ -318,7 +432,17 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
 
   return (
     <div className="tl" ref={wrap}>
-      <div className="tl-topline">{deliverableLine}</div>
+      <div className="tl-topline">
+        {edit && !empty && (
+          <div className="seg tl-mode" role="group" aria-label="Timeline mode">
+            <button aria-pressed={mode === "track"} onClick={() => setMode("track")} title="Track the work week by week. Moving a micro achievement counts against the week it was first planned for.">Track</button>
+            <button aria-pressed={mode === "edit"} onClick={() => setMode("edit")} title="Change the plan itself: drag phases, workstreams and deliverables, or drag their edges. A moved micro achievement is not counted as late.">Edit plan</button>
+          </div>
+        )}
+        <span className="sp" />
+        {deliverableLine}
+      </div>
+      {drag && drag.steps !== 0 && <div className="tl-tip" style={{ left: drag.cx + 14, top: drag.cy + 14 }} role="status">{drag.tip(drag.steps * drag.unit)}</div>}
       {err && <div className="err" role="alert">{err} <button className="link" onClick={() => setErr(null)}>Dismiss</button></div>}
       {empty && (
         <div className="tl-start">
@@ -327,7 +451,7 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
             : "No plan yet. The project Leader or an Editor can add one."}
         </div>
       )}
-      <div className="tl-scroll">
+      <div className={`tl-scroll${editing ? " tl-editing" : ""}`}>
         <div className="tl-chart" style={{ width: labelW + n * colW, ["--colw" as string]: `${colW}px`, ["--labelw" as string]: `${labelW}px` } as React.CSSProperties}>
           {header}
           <div className="tl-body">
@@ -502,10 +626,11 @@ function TaskRow({ t, x, colW, edit, busy, run, onOpen, onHours }: {
 }
 
 /** Deliverables on a workstream's row. A label sits right of its diamond while it fits before the next one. */
-function Diamonds({ list, x, colW, today, thisYear, edit, onOpen }: {
+function Diamonds({ list, x, colW, today, thisYear, edit, onOpen, shift, held, onHold }: {
   list: Deliverable[]; x: (d: string) => number; colW: number; today: string; thisYear: number; edit: boolean; onOpen: (d: Deliverable) => void;
+  shift: (d: Deliverable) => number; held: string | null; onHold?: (e: React.PointerEvent, d: Deliverable) => void;
 }) {
-  const placed = [...list].sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map((d) => ({ d, left: x(d.dueDate) + colW / 14 }));
+  const placed = [...list].sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map((d) => ({ d, left: x(addDaysTo(d.dueDate, shift(d))) + colW / 14 }));
   return <>{placed.map(({ d, left }, i) => {
     const st = deliverableState(d, today);
     const room = (placed[i + 1]?.left ?? Infinity) - left - 22;
@@ -513,7 +638,9 @@ function Diamonds({ list, x, colW, today, thisYear, edit, onOpen }: {
     const tip = `${text} · ${st === "delivered" ? "delivered" : st === "late" ? "its date has passed, not delivered yet" : "due"}${d.proofUrl ? " · has a link" : ""}`;
     const inner = <><span className={`tl-diamond ${st}`} aria-hidden="true" />{room > 40 && <span className="tl-dlabel" style={{ maxWidth: Math.min(room, 260) }}>{d.name} <span className={st === "late" ? "warn" : "muted"}>{dayLabel(d.dueDate, thisYear)}</span></span>}</>;
     return edit
-      ? <button key={d.id} className="tl-deliv" style={{ left: left - 7 }} title={tip} aria-label={`Deliverable ${tip}. Open it`} onClick={() => onOpen(d)}>{inner}</button>
+      ? <button key={d.id} className={`tl-deliv${onHold ? " tl-drag" : ""}${held === d.id ? " tl-held" : ""}`} style={{ left: left - 7 }}
+          title={onHold ? `${tip}. Drag to change its date` : tip} aria-label={`Deliverable ${tip}. Open it`}
+          onPointerDown={onHold ? (e) => onHold(e, d) : undefined} onClick={() => onOpen(d)}>{inner}</button>
       : d.proofUrl
         ? <a key={d.id} className="tl-deliv" style={{ left: left - 7 }} title={tip} href={d.proofUrl} target="_blank" rel="noreferrer">{inner}</a>
         : <span key={d.id} className="tl-deliv" style={{ left: left - 7 }} title={tip}>{inner}</span>;
