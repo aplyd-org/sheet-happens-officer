@@ -35,6 +35,13 @@
 .project-readonly { font-weight: 700; }
 .shell:is(.projects-shell, :has(.project-list-view), :has(.project-board-view)) .grp { text-transform: none; letter-spacing: 0; font-size: 22px; color: #10143e; margin: 32px 0 16px; }
 .projects-no-archived { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+/* Delivery projects grouped by vertical: one heading per vertical, which folds its cards away. */
+.shell:is(.projects-shell, :has(.project-list-view), :has(.project-board-view)) .vertical-group-head { margin: 28px 0 14px; }
+.shell:is(.projects-shell, :has(.project-list-view), :has(.project-board-view)) .vertical-group:first-of-type .vertical-group-head { margin-top: 8px; }
+.vertical-group-head button { display: inline-flex; align-items: baseline; gap: 8px; min-height: 44px; padding: 6px 4px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.vertical-group-head button:hover { color: var(--navy); }
+.vertical-group-chevron { width: 1em; color: var(--gold); flex-shrink: 0; }
+.vertical-group-count { color: var(--muted); font-size: 16px; font-weight: 400; white-space: nowrap; }
 .shell:is(.projects-shell, :has(.project-list-view), :has(.project-board-view)) section[aria-label='Project Trash'] { margin-top: 24px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .shell:is(.projects-shell, :has(.project-list-view), :has(.project-board-view)) :is(a, button, select, summary):focus-visible { outline: 2px solid var(--navy); outline-offset: 3px; }
 @media (max-width: 599px) {
