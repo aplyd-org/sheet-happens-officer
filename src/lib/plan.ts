@@ -9,9 +9,8 @@ import { ApiError, notFound } from "@/lib/http";
 import { activeMember, isActive, projectAccess, requireWrite, type Actor, type Tx } from "@/lib/access";
 import { addDays, formatDueDate, parseDueDate, startOfTodayIST } from "@/lib/dates";
 import { logAction } from "@/lib/notify";
+import { addDaysTo, mondayOf } from "@/lib/plan-weeks";
 import { awaiting, canClose, createTask } from "@/lib/tasks";
-
-const DAY_MS = 86_400_000;
 
 /** A "YYYY-MM-DD" India day as the stored instant; rejects impossible dates such as 2026-02-31. */
 export function dayAt(s: string, what = "date"): Date {
@@ -21,16 +20,8 @@ export function dayAt(s: string, what = "date"): Date {
 }
 const day = (d: Date | null) => formatDueDate(d);
 
-/** Monday of the week (India days) that holds `s` ("YYYY-MM-DD"). */
-export function mondayOf(s: string): string {
-  const d = new Date(`${s}T00:00:00Z`);
-  const dow = (d.getUTCDay() + 6) % 7; // Monday 0 … Sunday 6
-  return new Date(d.getTime() - dow * DAY_MS).toISOString().slice(0, 10);
-}
-export const addDaysTo = (s: string, n: number) => new Date(new Date(`${s}T00:00:00Z`).getTime() + n * DAY_MS).toISOString().slice(0, 10);
+export { addDaysTo, mondayOf, weeksBetween } from "@/lib/plan-weeks";
 export const todayDay = (now = new Date()) => formatDueDate(startOfTodayIST(now))!;
-/** Whole weeks from Monday `a` to Monday `b` (negative when b is earlier). */
-export const weeksBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / (7 * DAY_MS));
 
 /** A micro achievement's week must start on a Monday: the one-week rule. */
 function weekAt(s: string): Date {
@@ -276,7 +267,10 @@ export async function addMicro(user: Actor, workstreamId: string, input: { title
   const w = await recordForWrite(user, await db.planWorkstream.findUnique({ where: { id: workstreamId } }), "Workstream");
   const week = weekAt(input.weekStart);
   return db.$transaction(async (tx) => {
-    const ownerId = await ownerOk(tx, w.projectId, input.ownerId);
+    // No owner named: the person adding it owns it, when they are on the project (an Admin may not be).
+    const ownerId = input.ownerId === undefined
+      ? ((await activeMember(tx, w.projectId, user.id)) ? user.id : null)
+      : await ownerOk(tx, w.projectId, input.ownerId);
     const count = await tx.microAchievement.count({ where: { workstreamId, weekStart: week } });
     const m = await tx.microAchievement.create({
       data: { projectId: w.projectId, workstreamId, title: input.title, weekStart: week, plannedWeekStart: week, ownerId, position: count },
