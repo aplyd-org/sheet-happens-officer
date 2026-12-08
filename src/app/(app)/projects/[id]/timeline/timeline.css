@@ -578,9 +578,6 @@ textarea.editinput { min-height: 64px; }
 .addval { border: 1px dashed var(--border-strong); background: none; border-radius: 4px; font-size: 11px; color: var(--text-3); padding: 0 5px; opacity: 0; cursor: pointer; }
 .taskrow:hover .addval, .taskrow:focus-within .addval, .addval:focus-visible { opacity: 1; }
 .addval:hover { color: var(--accent); border-color: var(--accent); }
-.pg-phase .pg-del { position: relative; z-index: 2; margin-left: auto; border: none; background: none; color: var(--text-3); opacity: 0; cursor: pointer; font-size: 13px; padding: 0 2px; }
-.pg-phase:hover .pg-del, .pg-del:focus-visible { opacity: 1; }
-.pg-phase .pg-del:hover { color: #d64545; }
 .pg-headstack .hoursnum { align-items: flex-start; }
 .pg-headstack .hoursnum .numlink { text-align: left; }
 .pg-headstack .hn-b { display: block; }
@@ -834,6 +831,11 @@ textarea.editinput { min-height: 64px; }
   .pg-scale:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   .pg-toolbar > .pg-mode, .pg-toolbar > .pg-scale, .pg-toolbar > .btn { align-self: center; }
   .pg-toolbar > .btn { height: 28px; padding: 0 11px; font-size: 12.5px; }
+  /* A phase's ⋯: right after its name, shown when the phase is pointed at (not every phase when the band is). */
+  .pg-phase .pg-phmenu { position: relative; z-index: 2; flex: none; margin-left: 2px; display: inline-flex; }
+  .pg-band .pg-phase .menubtn { opacity: 0; min-height: 20px; height: 20px; background: transparent; border-color: transparent; }
+  .pg-band .pg-phase:hover .menubtn, .pg-band .pg-phase .menubtn:focus-visible, .pg-band .pg-phase .menubtn[aria-expanded=true], .pg-band.tsel .pg-phase .menubtn { opacity: 1; }
+  .pg-band .pg-phase .menubtn:hover { background: color-mix(in srgb, var(--surface) 70%, transparent); }
   .pg-days > div { font-size: 10px; padding: 2px 0; }
   .pg-days > div.we, .pg-grid > div.we { background: color-mix(in srgb, var(--text) 4%, transparent); }
   .pg-days > div.wk { border-left-color: var(--border-strong); }

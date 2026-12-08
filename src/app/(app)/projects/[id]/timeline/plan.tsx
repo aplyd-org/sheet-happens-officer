@@ -1144,8 +1144,12 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                       <span className="pg-name" onPointerDown={(e) => e.stopPropagation()}>
                         {editable ? <EditText value={it.name} onSave={(nm) => s.edit(p.id, nm, (dd) => M.renamePlanItem(dd, p.id, it.id, nm))} /> : it.name}
                       </span>
-                      {canMove && <button className="pg-del" title={`${t('remove')}: ${it.name}`} aria-label={`${t('remove')}: ${it.name}`} onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => { e.stopPropagation(); s.edit(p.id, `${t('remove')}: ${it.name}`, (dd) => M.deletePlanItem(dd, p.id, it.id)); }}>×</button>}
+                      {/* Tasks by aplyd: Remove waits in ⋯ beside the name, away from the edges that are dragged (no × on the edge). */}
+                      {canMove && <span className="pg-phmenu" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+                        <RowMenu label={`${t('row_menu')}: ${it.name}`} items={[
+                          { label: `× ${t('remove')}`, onClick: () => s.edit(p.id, `${t('remove')}: ${it.name}`, (dd) => M.deletePlanItem(dd, p.id, it.id)) },
+                        ]} />
+                      </span>}
                       {canMove && <span className="pg-handle r" onPointerDown={(e) => down(e, { kind: 'end', itemId: it.id, from: weekAt(e.clientX, e.currentTarget.parentElement!.parentElement!), startAt: v.start!, endAt: v.end! })} />}
                     </div>
                   );
