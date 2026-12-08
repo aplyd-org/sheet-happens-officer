@@ -185,10 +185,11 @@ model Project {
   holySheetLinks            HolySheetLink[]
   holySheetDefault          HolySheetDefault?
   // Timeline (project plan): phases, workstreams, deliverables and micro achievements.
-  planPhases                PlanPhase[]
-  planWorkstreams           PlanWorkstream[]
+  planItems                 PlanItem[]
   planDeliverables          PlanDeliverable[]
   microAchievements         MicroAchievement[]
+  // Bumped by every Timeline change, so Undo can tell when the plan changed since.
+  planVersion               Int                @default(0)
 
   @@index([workspaceId])
   @@index([typeId])
@@ -284,6 +285,8 @@ model Task {
   microAchievement   MicroAchievement?  @relation(fields: [microAchievementId], references: [id], onDelete: SetNull)
   plannedHours       Float?
   actualHours        Float?
+  // Its place among its micro achievement's tasks on the Timeline (none = by creation).
+  planPosition       Float?
   links              TaskLink[]
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
@@ -769,39 +772,27 @@ model PortalWorkspaceReceipt {
 }
 
 // ---------------------------------------------------------------- Timeline (project plan)
-// Standard names: Project > Phase > Workstream > (Deliverable = dated marker) > Micro achievement > Task.
-// Dates are India calendar days stored like Task.dueDate (midnight India time).
+// The micro achievement tracker's project plan, kept as the tracker keeps it:
+// Project > Phase > Workstream > (Deliverable = dated marker) > Micro achievement > Task (the project's own tasks).
+// Week fields hold the Monday of a week; date fields hold an India calendar day. Both are plain dates.
 
 /**
- * A stretch of the project, drawn as a band across the top of the Timeline.
+ * A row drawn on the plan: a phase (level "phase", a coloured band) or a workstream (level "activity", a bar).
+ * plannedStart/plannedEnd follow the bar until its dates are fixed (the weekly update day after drawnOn), then stay.
  */
-model PlanPhase {
-  id          String           @id @default(cuid())
-  projectId   String
-  project     Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  name        String
-  startDate   DateTime
-  endDate     DateTime
-  position    Int              @default(0)
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
-  workstreams PlanWorkstream[]
-
-  @@index([projectId, position])
-}
-
-/**
- * A broad category of work: one row on the Timeline, running across weeks.
- */
-model PlanWorkstream {
-  id                String             @id @default(cuid())
+model PlanItem {
+  id                String             @id
   projectId         String
   project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  phaseId           String?
-  phase             PlanPhase?         @relation(fields: [phaseId], references: [id], onDelete: SetNull)
+  level             String
   name              String
-  startDate         DateTime?
-  endDate           DateTime?
+  startWeek         DateTime?          @db.Date
+  endWeek           DateTime?          @db.Date
+  plannedStart      DateTime?          @db.Date
+  plannedEnd        DateTime?          @db.Date
+  drawnOn           DateTime?          @db.Date
+  color             String?
+  parentId          String?
   position          Int                @default(0)
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
@@ -812,47 +803,67 @@ model PlanWorkstream {
 }
 
 /**
- * A dated marker on a workstream: something handed over. Delivered when marked, optionally with a link as proof.
+ * Something handed over on a date, marked on a workstream's row. Micro achievements count toward it.
+ * agreedDate keeps its planned date when it is moved after its date was fixed; lateness counts from it.
  */
 model PlanDeliverable {
-  id           String         @id @default(cuid())
-  projectId    String
-  project      Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  workstreamId String
-  workstream   PlanWorkstream @relation(fields: [workstreamId], references: [id], onDelete: Cascade)
-  name         String
-  dueDate      DateTime
-  deliveredAt  DateTime?
-  proofUrl     String?
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  id                String             @id
+  projectId         String
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  workstreamId      String
+  workstream        PlanItem           @relation(fields: [workstreamId], references: [id], onDelete: Cascade)
+  title             String
+  ownerId           String?
+  status            String
+  weight            Int                @default(1)
+  startDate         DateTime           @db.Date
+  dueDate           DateTime           @db.Date
+  agreedDate        DateTime?          @db.Date
+  deliveredOn       DateTime?          @db.Date
+  drawnOn           DateTime?          @db.Date
+  links             Json               @default("[]")
+  values            Json?
+  position          Int                @default(0)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  microAchievements MicroAchievement[]
 
   @@index([projectId])
   @@index([workstreamId])
 }
 
 /**
- * A small result committed for exactly one week (Monday to Sunday) under a workstream. Tasks deliver it.
+ * One result promised for exactly one week. commitments holds each week it was promised for and what came of it
+ * (pending, achieved, missed with postponed, dropped), as the tracker records it.
  */
 model MicroAchievement {
-  id               String         @id @default(cuid())
-  projectId        String
-  project          Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  workstreamId     String
-  workstream       PlanWorkstream @relation(fields: [workstreamId], references: [id], onDelete: Cascade)
-  title            String
-  // Monday of the week it is due in now, and of the week it was first planned for. Later than planned = postponed.
-  weekStart        DateTime
-  plannedWeekStart DateTime
-  ownerId          String?
-  owner            User?          @relation("MicroAchievementOwner", fields: [ownerId], references: [id], onDelete: SetNull)
-  completedAt      DateTime?
-  position         Float          @default(0)
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
-  tasks            Task[]
+  id            String          @id
+  projectId     String
+  project       Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  workstreamId  String
+  workstream    PlanItem        @relation(fields: [workstreamId], references: [id], onDelete: Cascade)
+  deliverableId String
+  deliverable   PlanDeliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
+  title         String
+  doneMeans     String          @default("")
+  ownerId       String
+  owner         User            @relation("MicroAchievementOwner", fields: [ownerId], references: [id])
+  weight        Int             @default(1)
+  status        String
+  targetWeek    DateTime        @db.Date
+  commitments   Json            @default("[]")
+  achievedWeek  DateTime?       @db.Date
+  order         Int?
+  addedOn       DateTime?       @db.Date
+  proofUrl      String?
+  reopened      Json?
+  values        Json?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  tasks         Task[]
 
-  @@index([projectId, weekStart])
+  @@index([projectId])
   @@index([workstreamId])
+  @@index([deliverableId])
   @@index([ownerId])
 }

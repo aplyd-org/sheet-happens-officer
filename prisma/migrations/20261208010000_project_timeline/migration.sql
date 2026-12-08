@@ -1,38 +1,34 @@
--- Timeline tab (project plan): phases, workstreams, deliverables, micro achievements; tasks may link to a micro achievement
--- and carry planned / actual hours. Additive only: no existing column or row is changed.
+-- Timeline tab: the micro achievement tracker's project plan (phases and workstreams, deliverables, micro achievements
+-- with their weekly promises). Tasks may sit under a micro achievement and carry hours planned / taken.
+-- Additive only: no existing column or row is changed.
+
+-- AlterTable
+ALTER TABLE "Project" ADD COLUMN     "planVersion" INTEGER NOT NULL DEFAULT 0;
 
 -- AlterTable
 ALTER TABLE "Task" ADD COLUMN     "actualHours" DOUBLE PRECISION,
 ADD COLUMN     "microAchievementId" TEXT,
+ADD COLUMN     "planPosition" DOUBLE PRECISION,
 ADD COLUMN     "plannedHours" DOUBLE PRECISION;
 
 -- CreateTable
-CREATE TABLE "PlanPhase" (
+CREATE TABLE "PlanItem" (
     "id" TEXT NOT NULL,
     "projectId" TEXT NOT NULL,
+    "level" TEXT NOT NULL,
     "name" TEXT NOT NULL,
-    "startDate" TIMESTAMP(3) NOT NULL,
-    "endDate" TIMESTAMP(3) NOT NULL,
+    "startWeek" DATE,
+    "endWeek" DATE,
+    "plannedStart" DATE,
+    "plannedEnd" DATE,
+    "drawnOn" DATE,
+    "color" TEXT,
+    "parentId" TEXT,
     "position" INTEGER NOT NULL DEFAULT 0,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
-CONSTRAINT "PlanPhase_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
-CREATE TABLE "PlanWorkstream" (
-    "id" TEXT NOT NULL,
-    "projectId" TEXT NOT NULL,
-    "phaseId" TEXT,
-    "name" TEXT NOT NULL,
-    "startDate" TIMESTAMP(3),
-    "endDate" TIMESTAMP(3),
-    "position" INTEGER NOT NULL DEFAULT 0,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL,
-
-CONSTRAINT "PlanWorkstream_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "PlanItem_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -40,14 +36,22 @@ CREATE TABLE "PlanDeliverable" (
     "id" TEXT NOT NULL,
     "projectId" TEXT NOT NULL,
     "workstreamId" TEXT NOT NULL,
-    "name" TEXT NOT NULL,
-    "dueDate" TIMESTAMP(3) NOT NULL,
-    "deliveredAt" TIMESTAMP(3),
-    "proofUrl" TEXT,
+    "title" TEXT NOT NULL,
+    "ownerId" TEXT,
+    "status" TEXT NOT NULL,
+    "weight" INTEGER NOT NULL DEFAULT 1,
+    "startDate" DATE NOT NULL,
+    "dueDate" DATE NOT NULL,
+    "agreedDate" DATE,
+    "deliveredOn" DATE,
+    "drawnOn" DATE,
+    "links" JSONB NOT NULL DEFAULT '[]',
+    "values" JSONB,
+    "position" INTEGER NOT NULL DEFAULT 0,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
-CONSTRAINT "PlanDeliverable_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "PlanDeliverable_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -55,23 +59,28 @@ CREATE TABLE "MicroAchievement" (
     "id" TEXT NOT NULL,
     "projectId" TEXT NOT NULL,
     "workstreamId" TEXT NOT NULL,
+    "deliverableId" TEXT NOT NULL,
     "title" TEXT NOT NULL,
-    "weekStart" TIMESTAMP(3) NOT NULL,
-    "plannedWeekStart" TIMESTAMP(3) NOT NULL,
-    "ownerId" TEXT,
-    "completedAt" TIMESTAMP(3),
-    "position" DOUBLE PRECISION NOT NULL DEFAULT 0,
+    "doneMeans" TEXT NOT NULL DEFAULT '',
+    "ownerId" TEXT NOT NULL,
+    "weight" INTEGER NOT NULL DEFAULT 1,
+    "status" TEXT NOT NULL,
+    "targetWeek" DATE NOT NULL,
+    "commitments" JSONB NOT NULL DEFAULT '[]',
+    "achievedWeek" DATE,
+    "order" INTEGER,
+    "addedOn" DATE,
+    "proofUrl" TEXT,
+    "reopened" JSONB,
+    "values" JSONB,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
-CONSTRAINT "MicroAchievement_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "MicroAchievement_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateIndex
-CREATE INDEX "PlanPhase_projectId_position_idx" ON "PlanPhase"("projectId", "position");
-
--- CreateIndex
-CREATE INDEX "PlanWorkstream_projectId_position_idx" ON "PlanWorkstream"("projectId", "position");
+CREATE INDEX "PlanItem_projectId_position_idx" ON "PlanItem"("projectId", "position");
 
 -- CreateIndex
 CREATE INDEX "PlanDeliverable_projectId_idx" ON "PlanDeliverable"("projectId");
@@ -80,10 +89,13 @@ CREATE INDEX "PlanDeliverable_projectId_idx" ON "PlanDeliverable"("projectId");
 CREATE INDEX "PlanDeliverable_workstreamId_idx" ON "PlanDeliverable"("workstreamId");
 
 -- CreateIndex
-CREATE INDEX "MicroAchievement_projectId_weekStart_idx" ON "MicroAchievement"("projectId", "weekStart");
+CREATE INDEX "MicroAchievement_projectId_idx" ON "MicroAchievement"("projectId");
 
 -- CreateIndex
 CREATE INDEX "MicroAchievement_workstreamId_idx" ON "MicroAchievement"("workstreamId");
+
+-- CreateIndex
+CREATE INDEX "MicroAchievement_deliverableId_idx" ON "MicroAchievement"("deliverableId");
 
 -- CreateIndex
 CREATE INDEX "MicroAchievement_ownerId_idx" ON "MicroAchievement"("ownerId");
@@ -95,25 +107,23 @@ CREATE INDEX "Task_microAchievementId_idx" ON "Task"("microAchievementId");
 ALTER TABLE "Task" ADD CONSTRAINT "Task_microAchievementId_fkey" FOREIGN KEY ("microAchievementId") REFERENCES "MicroAchievement"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "PlanPhase" ADD CONSTRAINT "PlanPhase_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "PlanWorkstream" ADD CONSTRAINT "PlanWorkstream_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "PlanWorkstream" ADD CONSTRAINT "PlanWorkstream_phaseId_fkey" FOREIGN KEY ("phaseId") REFERENCES "PlanPhase"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE "PlanItem" ADD CONSTRAINT "PlanItem_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "PlanDeliverable" ADD CONSTRAINT "PlanDeliverable_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "PlanDeliverable" ADD CONSTRAINT "PlanDeliverable_workstreamId_fkey" FOREIGN KEY ("workstreamId") REFERENCES "PlanWorkstream"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "PlanDeliverable" ADD CONSTRAINT "PlanDeliverable_workstreamId_fkey" FOREIGN KEY ("workstreamId") REFERENCES "PlanItem"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "MicroAchievement" ADD CONSTRAINT "MicroAchievement_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "MicroAchievement" ADD CONSTRAINT "MicroAchievement_workstreamId_fkey" FOREIGN KEY ("workstreamId") REFERENCES "PlanWorkstream"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "MicroAchievement" ADD CONSTRAINT "MicroAchievement_workstreamId_fkey" FOREIGN KEY ("workstreamId") REFERENCES "PlanItem"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "MicroAchievement" ADD CONSTRAINT "MicroAchievement_ownerId_fkey" FOREIGN KEY ("ownerId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE "MicroAchievement" ADD CONSTRAINT "MicroAchievement_deliverableId_fkey" FOREIGN KEY ("deliverableId") REFERENCES "PlanDeliverable"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "MicroAchievement" ADD CONSTRAINT "MicroAchievement_ownerId_fkey" FOREIGN KEY ("ownerId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+

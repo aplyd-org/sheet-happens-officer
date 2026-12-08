@@ -1,355 +1,389 @@
-// Timeline tab (project plan). Standard names, top to bottom:
+// Timeline tab: the micro achievement tracker's project plan, on the project's own tasks.
 //   Project > Phase > Workstream > (Deliverable = dated marker) > Micro achievement > Task.
-// A micro achievement belongs to exactly one week, Monday to Sunday (India time). Tasks are the project's
-// ordinary tasks: a task may point at one micro achievement, so List, Board and Timeline show the same work.
-// Who may change the plan: the project Leader, Editors and Admins (the same people who may change tasks).
-// Anyone who can see the project can see its plan.
+// The rules are the tracker's own engine (src/lib/timeline), run here on one project at a time: a change made on the
+// screen is replayed here call for call, saved as the difference it made, and logged once so Undo can put it back.
+// Who may change the plan: the project Leader, Editors and Admins. Anyone who can see the project can see its plan.
 import { db } from "@/lib/db";
 import { ApiError, notFound } from "@/lib/http";
-import { activeMember, isActive, projectAccess, requireWrite, type Actor, type Tx } from "@/lib/access";
-import { addDays, formatDueDate, parseDueDate, startOfTodayIST } from "@/lib/dates";
+import { isActive, projectAccess, requireWrite, type Actor, type Tx } from "@/lib/access";
+import { formatDueDate, parseDueDate, startOfTodayIST } from "@/lib/dates";
 import { logAction } from "@/lib/notify";
-import { addDaysTo, mondayOf } from "@/lib/plan-weeks";
+import { reqCtx } from "@/lib/reqctx";
 import { awaiting, canClose, createTask } from "@/lib/tasks";
+import * as M from "@/lib/timeline/mutate";
+import { category } from "@/lib/timeline/analysis";
+import { lastWorkingDay } from "@/lib/timeline/dates";
+import { statusKey } from "@/lib/timeline/generate";
+import type { Commitment, Dataset, Deliverable, Micro, PlanItem, Project, Task } from "@/lib/timeline/model";
+import {
+  CFG, CFG_ARG, DS_ARG, PLAN_OPS, buildDs, fitSpan, reindex, weekIndexOf, weekStartOf, type Op, type PlanData, type TaskMeta,
+} from "@/lib/timeline/calendar";
 
-/** A "YYYY-MM-DD" India day as the stored instant; rejects impossible dates such as 2026-02-31. */
-export function dayAt(s: string, what = "date"): Date {
-  const d = parseDueDate(s);
-  if (!Number.isFinite(d.getTime()) || formatDueDate(d) !== s) throw new ApiError(400, `Enter a valid ${what}.`);
-  return d;
-}
-const day = (d: Date | null) => formatDueDate(d);
-
-export { addDaysTo, mondayOf, weeksBetween } from "@/lib/plan-weeks";
+const cfg = CFG;
+type Role = "LEADER" | "EDITOR" | "VIEWER";
 export const todayDay = (now = new Date()) => formatDueDate(startOfTodayIST(now))!;
 
-/** A micro achievement's week must start on a Monday: the one-week rule. */
-function weekAt(s: string): Date {
-  dayAt(s, "week");
-  if (mondayOf(s) !== s) throw new ApiError(400, "A micro achievement runs for one week, Monday to Sunday. Pick the Monday.");
-  return dayAt(s, "week");
-}
+// ---------------------------------------------------------------- dates as stored
 
-function range(start: string | null | undefined, end: string | null | undefined) {
-  const s = start ? dayAt(start, "start date") : null;
-  const e = end ? dayAt(end, "end date") : null;
-  if (s && e && e < s) throw new ApiError(400, "The end date is before the start date.");
-  return { s, e };
-}
+/** A plain date column as "YYYY-MM-DD". */
+const iso = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
+/** "YYYY-MM-DD" as a plain date column. */
+const at = (s: string) => new Date(`${s}T00:00:00Z`);
+const atOrNull = (s: string | null | undefined) => (s ? at(s) : null);
+const wk = (w: number | null | undefined) => (w === null || w === undefined ? null : at(weekStartOf(w)));
+const wkOf = (d: Date | null) => (d ? weekIndexOf(iso(d)!) : null);
 
-async function readAccess(user: Actor, projectId: string) {
-  return projectAccess(user, projectId);
-}
-async function writeAccess(user: Actor, projectId: string) {
-  const a = await projectAccess(user, projectId, { write: true });
-  requireWrite(a);
-  return a;
-}
+type StoredCommitment = Omit<Commitment, "week" | "before"> & { week: string; before?: { status: string; targetWeek: string } };
+const commitmentsIn = (raw: unknown): Commitment[] => (Array.isArray(raw) ? (raw as StoredCommitment[]) : []).map(({ before, week, ...c }) => ({
+  ...c, week: weekIndexOf(week), ...(before ? { before: { status: before.status, targetWeek: weekIndexOf(before.targetWeek) } } : {}),
+}));
+const commitmentsOut = (list: Commitment[]): StoredCommitment[] => list.map((c) => {
+  const { week, before, ...rest } = c;
+  return { ...rest, week: weekStartOf(week), ...(before ? { before: { status: before.status, targetWeek: weekStartOf(before.targetWeek) } } : {}) };
+});
 
-/** Load a plan record, then check the caller may change its project. Outsiders get the record's 404, never a 403. */
-async function recordForWrite<T extends { projectId: string }>(user: Actor, row: T | null, what: string) {
-  if (!row) throw notFound(what);
-  try {
-    await writeAccess(user, row.projectId);
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404) throw notFound(what);
-    throw e;
-  }
-  return row;
-}
+// ---------------------------------------------------------------- reading a project into the tracker's shape
 
-/** Routes call these before reading the body, so an outsider or a Viewer is refused first (APL-2651). */
-export const checkProjectWrite = (user: Actor, projectId: string) => writeAccess(user, projectId).then(() => undefined);
-export async function checkRecordWrite(user: Actor, kind: "phase" | "workstream" | "deliverable" | "micro" | "task", id: string) {
-  const find = {
-    phase: () => db.planPhase.findUnique({ where: { id }, select: { projectId: true } }),
-    workstream: () => db.planWorkstream.findUnique({ where: { id }, select: { projectId: true } }),
-    deliverable: () => db.planDeliverable.findUnique({ where: { id }, select: { projectId: true } }),
-    micro: () => db.microAchievement.findUnique({ where: { id }, select: { projectId: true } }),
-    task: () => db.task.findFirst({ where: { id, deletedAt: null }, select: { projectId: true } }),
-  }[kind];
-  const what = { phase: "Phase", workstream: "Workstream", deliverable: "Deliverable", micro: "Micro achievement", task: "Task" }[kind];
-  await recordForWrite(user, await find(), what);
-}
-
-const log = (tx: Tx, user: Actor, projectId: string, targetId: string, action: string, before?: unknown, after?: unknown) =>
-  logAction(tx, { actorId: user.id, projectId, targetType: "plan", targetId, action, before, after });
-
-// ---------------------------------------------------------------- read
-
-const taskSelect = {
-  id: true, title: true, completedAt: true, dueDate: true, plannedHours: true, actualHours: true, updatedAt: true,
-  sectionId: true, approverId: true, assigneeId: true, microAchievementId: true,
-  assignee: { select: { id: true, name: true } },
+const TASK_SELECT = {
+  id: true, title: true, assigneeId: true, approverId: true, completedAt: true, dueDate: true, blocked: true, sectionId: true,
+  plannedHours: true, actualHours: true, microAchievementId: true, planPosition: true, createdAt: true, updatedAt: true,
+  _count: { select: { subtasks: { where: { deletedAt: null, completedAt: null } } } },
 } as const;
 
-/** Everything the Timeline tab draws for one project. */
-export async function getPlan(user: Actor, projectId: string) {
-  const a = await readAccess(user, projectId);
-  const [phases, workstreams, tasks, members] = await Promise.all([
-    db.planPhase.findMany({ where: { projectId }, orderBy: [{ position: "asc" }, { startDate: "asc" }] }),
-    db.planWorkstream.findMany({
-      where: { projectId },
-      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
-      include: {
-        deliverables: { orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }] },
-        microAchievements: { orderBy: [{ weekStart: "asc" }, { position: "asc" }, { createdAt: "asc" }], include: { owner: { select: { id: true, name: true } } } },
-      },
-    }),
-    db.task.findMany({ where: { projectId, parentId: null, deletedAt: null }, select: taskSelect, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
-    db.projectMember.findMany({ where: { projectId }, include: { user: { select: { id: true, name: true, deactivatedAt: true, emailVerifiedAt: true } } } }),
-  ]);
-  const viewer = { id: user.id, role: a.role };
-  const shapeTask = (t: (typeof tasks)[number]) => ({
-    id: t.id, title: t.title, done: !!t.completedAt, dueDate: day(t.dueDate),
-    plannedHours: t.plannedHours, actualHours: t.actualHours, updatedAt: t.updatedAt,
-    assignee: t.assignee, awaitingApproval: awaiting(t), canClose: canClose(viewer.id, viewer.role, t),
-  });
-  const byMicro = new Map<string, ReturnType<typeof shapeTask>[]>();
-  const unplanned: ReturnType<typeof shapeTask>[] = [];
-  for (const t of tasks) {
-    if (t.microAchievementId) byMicro.set(t.microAchievementId, [...(byMicro.get(t.microAchievementId) ?? []), shapeTask(t)]);
-    else unplanned.push(shapeTask(t));
-  }
+type Access = Awaited<ReturnType<typeof projectAccess>>;
+type Loaded = { data: PlanData; ds: Dataset; access: Access };
+
+async function load(client: Tx, user: Actor, projectId: string, access?: Access): Promise<Loaded> {
+  const a = access ?? await projectAccess(user, projectId, { tx: client });
   const today = todayDay();
-  return {
-    canEdit: a.role !== "VIEWER" && !a.project.archivedAt,
-    today,
-    thisWeek: mondayOf(today),
-    phases: phases.map((p) => ({ id: p.id, name: p.name, startDate: day(p.startDate)!, endDate: day(p.endDate)!, position: p.position })),
-    workstreams: workstreams.map((w) => ({
-      id: w.id, name: w.name, phaseId: w.phaseId, startDate: day(w.startDate), endDate: day(w.endDate), position: w.position,
-      deliverables: w.deliverables.map((d) => ({ id: d.id, name: d.name, dueDate: day(d.dueDate)!, deliveredAt: d.deliveredAt, proofUrl: d.proofUrl })),
-      microAchievements: w.microAchievements.map((m) => ({
-        id: m.id, title: m.title, weekStart: day(m.weekStart)!, plannedWeekStart: day(m.plannedWeekStart)!,
-        owner: m.owner, done: !!m.completedAt, completedAt: m.completedAt,
-        tasks: byMicro.get(m.id) ?? [],
-      })),
-    })),
-    unplanned,
-    // Your existing users: everyone on this project, for picking an owner or an assignee.
-    people: members
-      .filter((m) => isActive(m.user))
-      .map((m) => ({ id: m.user.id, name: m.user.name, role: m.role }))
-      .sort((x, y) => x.name.localeCompare(y.name)),
-  };
-}
+  const [items, dels, micros, tasks, members, proj] = await Promise.all([
+    client.planItem.findMany({ where: { projectId }, orderBy: [{ position: "asc" }, { createdAt: "asc" }] }),
+    client.planDeliverable.findMany({ where: { projectId }, orderBy: [{ position: "asc" }, { createdAt: "asc" }] }),
+    client.microAchievement.findMany({ where: { projectId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
+    client.task.findMany({ where: { projectId, parentId: null, deletedAt: null }, select: TASK_SELECT, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
+    client.projectMember.findMany({ where: { projectId }, include: { user: { select: { id: true, name: true, deactivatedAt: true, emailVerifiedAt: true } } } }),
+    // project-lookup-ok: projectAccess above decided who may see this project.
+    client.project.findUniqueOrThrow({ where: { id: projectId }, select: { id: true, name: true, planVersion: true } }),
+  ]);
+  const active = members.filter((m) => isActive(m.user));
+  const people = active.map((m) => ({ id: m.user.id, name: m.user.name, team: "", isLead: m.role === "LEADER", capacityHours: 40 }))
+    .sort((x, y) => x.name.localeCompare(y.name));
+  // Owners who have left still read by name.
+  const known = new Set(people.map((p) => p.id));
+  const missing = [...new Set([...micros.map((m) => m.ownerId), ...dels.map((d) => d.ownerId ?? ""), ...tasks.map((t) => t.assigneeId)])].filter((id) => id && !known.has(id));
+  const extra = missing.length ? await client.user.findMany({ where: { id: { in: missing } }, select: { id: true, name: true } }) : [];
+  const allPeople = [...people, ...extra.map((u) => ({ id: u.id, name: u.name, team: "", isLead: false, capacityHours: 0 }))];
+  const leadId = members.find((m) => m.role === "LEADER")?.userId ?? members[0]?.userId ?? user.id;
 
-// ---------------------------------------------------------------- phases
-
-export async function addPhase(user: Actor, projectId: string, input: { name: string; startDate: string; endDate: string }) {
-  await writeAccess(user, projectId);
-  const { s, e } = range(input.startDate, input.endDate);
-  return db.$transaction(async (tx) => {
-    const last = await tx.planPhase.findFirst({ where: { projectId }, orderBy: { position: "desc" }, select: { position: true } });
-    const p = await tx.planPhase.create({ data: { projectId, name: input.name, startDate: s!, endDate: e!, position: (last?.position ?? -1) + 1 } });
-    await log(tx, user, projectId, p.id, "plan.phase_added", undefined, { name: p.name, startDate: input.startDate, endDate: input.endDate });
-    return { id: p.id };
-  });
-}
-
-export async function updatePhase(user: Actor, id: string, input: { name?: string; startDate?: string; endDate?: string }) {
-  const p = await recordForWrite(user, await db.planPhase.findUnique({ where: { id } }), "Phase");
-  const { s, e } = range(input.startDate ?? day(p.startDate), input.endDate ?? day(p.endDate));
-  return db.$transaction(async (tx) => {
-    await tx.planPhase.update({ where: { id }, data: { name: input.name ?? p.name, startDate: s!, endDate: e! } });
-    await log(tx, user, p.projectId, id, "plan.phase_updated",
-      { name: p.name, startDate: day(p.startDate), endDate: day(p.endDate) },
-      { name: input.name ?? p.name, startDate: day(s), endDate: day(e) });
-  });
-}
-
-export async function removePhase(user: Actor, id: string) {
-  const p = await recordForWrite(user, await db.planPhase.findUnique({ where: { id } }), "Phase");
-  await db.$transaction(async (tx) => {
-    // Workstreams in the phase stay; they simply no longer sit in a phase.
-    await tx.planPhase.delete({ where: { id } });
-    await log(tx, user, p.projectId, id, "plan.phase_removed", { name: p.name, startDate: day(p.startDate), endDate: day(p.endDate) });
-  });
-}
-
-// ---------------------------------------------------------------- workstreams
-
-async function phaseInProject(tx: Tx, projectId: string, phaseId: string | null | undefined) {
-  if (!phaseId) return null;
-  const ph = await tx.planPhase.findFirst({ where: { id: phaseId, projectId }, select: { id: true } });
-  if (!ph) throw notFound("Phase");
-  return ph.id;
-}
-
-export async function addWorkstream(user: Actor, projectId: string, input: { name: string; phaseId?: string | null; startDate?: string | null; endDate?: string | null }) {
-  await writeAccess(user, projectId);
-  const { s, e } = range(input.startDate, input.endDate);
-  return db.$transaction(async (tx) => {
-    const phaseId = await phaseInProject(tx, projectId, input.phaseId);
-    const last = await tx.planWorkstream.findFirst({ where: { projectId }, orderBy: { position: "desc" }, select: { position: true } });
-    const w = await tx.planWorkstream.create({ data: { projectId, name: input.name, phaseId, startDate: s, endDate: e, position: (last?.position ?? -1) + 1 } });
-    await log(tx, user, projectId, w.id, "plan.workstream_added", undefined, { name: w.name });
-    return { id: w.id };
-  });
-}
-
-export async function updateWorkstream(user: Actor, id: string, input: { name?: string; phaseId?: string | null; startDate?: string | null; endDate?: string | null; position?: number }) {
-  const w = await recordForWrite(user, await db.planWorkstream.findUnique({ where: { id } }), "Workstream");
-  const start = input.startDate === undefined ? day(w.startDate) : input.startDate;
-  const end = input.endDate === undefined ? day(w.endDate) : input.endDate;
-  const { s, e } = range(start, end);
-  return db.$transaction(async (tx) => {
-    const phaseId = input.phaseId === undefined ? w.phaseId : await phaseInProject(tx, w.projectId, input.phaseId);
-    if (input.position !== undefined && input.position !== w.position) {
-      // Move the row: everything between the old and new place shifts by one.
-      const rows = await tx.planWorkstream.findMany({ where: { projectId: w.projectId }, orderBy: [{ position: "asc" }, { createdAt: "asc" }], select: { id: true } });
-      const order = rows.map((r) => r.id).filter((x) => x !== id);
-      order.splice(Math.min(input.position, order.length), 0, id);
-      for (const [i, rid] of order.entries()) await tx.planWorkstream.update({ where: { id: rid }, data: { position: i } });
-    }
-    await tx.planWorkstream.update({ where: { id }, data: { name: input.name ?? w.name, phaseId, startDate: s, endDate: e } });
-    await log(tx, user, w.projectId, id, "plan.workstream_updated",
-      { name: w.name, phaseId: w.phaseId, startDate: day(w.startDate), endDate: day(w.endDate), position: w.position },
-      { name: input.name ?? w.name, phaseId, startDate: day(s), endDate: day(e), ...(input.position !== undefined ? { position: input.position } : {}) });
-  });
-}
-
-export async function removeWorkstream(user: Actor, id: string) {
-  const w = await recordForWrite(user, await db.planWorkstream.findUnique({ where: { id }, include: { _count: { select: { microAchievements: true, deliverables: true } } } }), "Workstream");
-  await db.$transaction(async (tx) => {
-    // Its micro achievements and deliverables go with it. Tasks stay in the project, just no longer in the plan.
-    await tx.planWorkstream.delete({ where: { id } });
-    await log(tx, user, w.projectId, id, "plan.workstream_removed", { name: w.name, microAchievements: w._count.microAchievements, deliverables: w._count.deliverables });
-  });
-}
-
-// ---------------------------------------------------------------- deliverables
-
-export async function addDeliverable(user: Actor, workstreamId: string, input: { name: string; dueDate: string }) {
-  const w = await recordForWrite(user, await db.planWorkstream.findUnique({ where: { id: workstreamId } }), "Workstream");
-  const due = dayAt(input.dueDate, "due date");
-  return db.$transaction(async (tx) => {
-    const d = await tx.planDeliverable.create({ data: { projectId: w.projectId, workstreamId, name: input.name, dueDate: due } });
-    await log(tx, user, w.projectId, d.id, "plan.deliverable_added", undefined, { name: d.name, dueDate: input.dueDate, workstream: w.name });
-    return { id: d.id };
-  });
-}
-
-export async function updateDeliverable(user: Actor, id: string, input: { name?: string; dueDate?: string; delivered?: boolean; proofUrl?: string | null }) {
-  const d = await recordForWrite(user, await db.planDeliverable.findUnique({ where: { id } }), "Deliverable");
-  const due = input.dueDate ? dayAt(input.dueDate, "due date") : d.dueDate;
-  const deliveredAt = input.delivered === undefined ? d.deliveredAt : input.delivered ? (d.deliveredAt ?? new Date()) : null;
-  const proofUrl = input.proofUrl === undefined ? d.proofUrl : input.proofUrl || null;
-  return db.$transaction(async (tx) => {
-    await tx.planDeliverable.update({ where: { id }, data: { name: input.name ?? d.name, dueDate: due, deliveredAt, proofUrl } });
-    const action = input.delivered === true && !d.deliveredAt ? "plan.deliverable_delivered"
-      : input.delivered === false && d.deliveredAt ? "plan.deliverable_reopened" : "plan.deliverable_updated";
-    await log(tx, user, d.projectId, id, action,
-      { name: d.name, dueDate: day(d.dueDate), proofUrl: d.proofUrl },
-      { name: input.name ?? d.name, dueDate: day(due), proofUrl });
-  });
-}
-
-export async function removeDeliverable(user: Actor, id: string) {
-  const d = await recordForWrite(user, await db.planDeliverable.findUnique({ where: { id } }), "Deliverable");
-  await db.$transaction(async (tx) => {
-    await tx.planDeliverable.delete({ where: { id } });
-    await log(tx, user, d.projectId, id, "plan.deliverable_removed", { name: d.name, dueDate: day(d.dueDate) });
-  });
-}
-
-// ---------------------------------------------------------------- micro achievements
-
-async function ownerOk(tx: Tx, projectId: string, ownerId: string | null | undefined) {
-  if (!ownerId) return null;
-  // Any active member of the project may own a micro achievement.
-  if (!(await activeMember(tx, projectId, ownerId))) throw new ApiError(400, "The owner must be an active member of this project.");
-  return ownerId;
-}
-
-export async function addMicro(user: Actor, workstreamId: string, input: { title: string; weekStart: string; ownerId?: string | null }) {
-  const w = await recordForWrite(user, await db.planWorkstream.findUnique({ where: { id: workstreamId } }), "Workstream");
-  const week = weekAt(input.weekStart);
-  return db.$transaction(async (tx) => {
-    // No owner named: the person adding it owns it, when they are on the project (an Admin may not be).
-    const ownerId = input.ownerId === undefined
-      ? ((await activeMember(tx, w.projectId, user.id)) ? user.id : null)
-      : await ownerOk(tx, w.projectId, input.ownerId);
-    const count = await tx.microAchievement.count({ where: { workstreamId, weekStart: week } });
-    const m = await tx.microAchievement.create({
-      data: { projectId: w.projectId, workstreamId, title: input.title, weekStart: week, plannedWeekStart: week, ownerId, position: count },
-    });
-    await log(tx, user, w.projectId, m.id, "plan.micro_added", undefined, { title: m.title, weekStart: input.weekStart, ownerId, workstream: w.name });
-    return { id: m.id };
-  });
-}
-
-export async function updateMicro(user: Actor, id: string, input: { title?: string; ownerId?: string | null; done?: boolean; postpone?: true; weekStart?: string; replan?: boolean }) {
-  const m = await recordForWrite(user, await db.microAchievement.findUnique({ where: { id } }), "Micro achievement");
-  let weekStart = m.weekStart;
-  let plannedWeekStart = m.plannedWeekStart;
-  if (input.postpone) {
-    if (m.completedAt) throw new ApiError(409, "This micro achievement is already done.");
-    weekStart = addDays(m.weekStart, 7);
-  }
-  if (input.weekStart) {
-    weekStart = weekAt(input.weekStart);
-    if (input.replan) plannedWeekStart = weekStart;
-  }
-  const completedAt = input.done === undefined ? m.completedAt : input.done ? (m.completedAt ?? new Date()) : null;
-  return db.$transaction(async (tx) => {
-    const ownerId = input.ownerId === undefined ? m.ownerId : await ownerOk(tx, m.projectId, input.ownerId);
-    await tx.microAchievement.update({ where: { id }, data: { title: input.title ?? m.title, ownerId, completedAt, weekStart, plannedWeekStart } });
-    const action = input.done === true && !m.completedAt ? "plan.micro_done"
-      : input.done === false && m.completedAt ? "plan.micro_reopened"
-        : input.postpone ? "plan.micro_postponed"
-          : input.weekStart ? "plan.micro_moved" : "plan.micro_updated";
-    await log(tx, user, m.projectId, id, action,
-      { title: m.title, ownerId: m.ownerId, weekStart: day(m.weekStart), plannedWeekStart: day(m.plannedWeekStart) },
-      { title: input.title ?? m.title, ownerId, weekStart: day(weekStart), plannedWeekStart: day(plannedWeekStart) });
-  });
-}
-
-export async function removeMicro(user: Actor, id: string) {
-  const m = await recordForWrite(user, await db.microAchievement.findUnique({ where: { id }, include: { _count: { select: { tasks: true } } } }), "Micro achievement");
-  await db.$transaction(async (tx) => {
-    // Its tasks stay in the project; they move to "Tasks not in the plan".
-    await tx.microAchievement.delete({ where: { id } });
-    await log(tx, user, m.projectId, id, "plan.micro_removed", { title: m.title, weekStart: day(m.weekStart), tasks: m._count.tasks });
-  });
-}
-
-/** Add a task straight under a micro achievement: an ordinary project task, due on the Sunday of that week unless a date is given. */
-export async function addMicroTask(user: Actor, microId: string, input: { title: string; assigneeId?: string; plannedHours?: number | null; dueDate?: string }) {
-  const m = await recordForWrite(user, await db.microAchievement.findUnique({ where: { id: microId } }), "Micro achievement");
-  const dueDate = input.dueDate ?? addDaysTo(day(m.weekStart)!, 6);
-  const id = await createTask(user, m.projectId, {
-    title: input.title, dueDate, assigneeId: input.assigneeId, microAchievementId: microId, plannedHours: input.plannedHours ?? null,
-  });
-  return { id };
-}
-
-// ---------------------------------------------------------------- a task's place in the plan, and its hours
-
-export async function setTaskPlan(user: Actor, taskId: string, input: { microAchievementId?: string | null; plannedHours?: number | null; actualHours?: number | null }) {
-  const t = await db.task.findUnique({ where: { id: taskId }, select: { id: true, projectId: true, parentId: true, deletedAt: true, title: true, microAchievementId: true, plannedHours: true, actualHours: true } });
-  if (!t || t.deletedAt) throw notFound("Task");
-  await recordForWrite(user, t, "Task");
-  if (input.microAchievementId !== undefined && input.microAchievementId !== null && t.parentId) {
-    throw new ApiError(400, "Subtasks follow their parent task in the plan.");
-  }
-  return db.$transaction(async (tx) => {
-    if (input.microAchievementId) {
-      const ma = await tx.microAchievement.findFirst({ where: { id: input.microAchievementId, projectId: t.projectId }, select: { id: true } });
-      if (!ma) throw notFound("Micro achievement");
-    }
-    const next = {
-      microAchievementId: input.microAchievementId === undefined ? t.microAchievementId : input.microAchievementId,
-      plannedHours: input.plannedHours === undefined ? t.plannedHours : input.plannedHours,
-      actualHours: input.actualHours === undefined ? t.actualHours : input.actualHours,
+  const microWeekOf = new Map(micros.map((m) => {
+    const cs = commitmentsIn(m.commitments);
+    return [m.id, cs.length ? cs[cs.length - 1].week : wkOf(m.targetWeek)!] as const;
+  }));
+  const taskOf = (t: (typeof tasks)[number]): Task => {
+    const due = formatDueDate(t.dueDate) ?? (t.microAchievementId ? lastWorkingDay(weekStartOf(microWeekOf.get(t.microAchievementId) ?? weekIndexOf(today))) : "");
+    const values: Record<string, number> = {};
+    if (t.plannedHours !== null) values.hours_planned = t.plannedHours;
+    if (t.actualHours !== null) values.hours_taken = t.actualHours;
+    return {
+      id: t.id, title: t.title, ownerId: t.assigneeId,
+      status: statusKey(cfg, "task", t.completedAt ? "done" : t.blocked ? "blocked" : "draft"),
+      dueDate: due, ...(t.completedAt ? { doneOn: formatDueDate(t.completedAt)! } : {}),
+      effortHours: 0, blockedSince: null, ...(Object.keys(values).length ? { values } : {}),
     };
-    const row = await tx.task.update({ where: { id: taskId }, data: next });
-    await logAction(tx, {
-      actorId: user.id, projectId: t.projectId, targetType: "task", targetId: taskId, action: "task.plan_changed",
-      before: { microAchievementId: t.microAchievementId, plannedHours: t.plannedHours, actualHours: t.actualHours },
-      after: next,
-    });
-    return { updatedAt: row.updatedAt };
+  };
+  const byMicro = new Map<string, (typeof tasks)[number][]>();
+  for (const t of tasks) if (t.microAchievementId) byMicro.set(t.microAchievementId, [...(byMicro.get(t.microAchievementId) ?? []), t]);
+  const microOf = (m: (typeof micros)[number]): Micro => ({
+    id: m.id, projectId, activityId: m.workstreamId, deliverableId: m.deliverableId, title: m.title, doneMeans: m.doneMeans, ownerId: m.ownerId,
+    weight: m.weight, status: m.status, targetWeek: wkOf(m.targetWeek)!, confidence: cfg.confidence[0]?.key ?? "high",
+    commitments: commitmentsIn(m.commitments), achievedWeek: wkOf(m.achievedWeek),
+    ...(m.order !== null ? { order: m.order } : {}), ...(m.addedOn ? { addedOn: iso(m.addedOn)! } : {}),
+    evidence: m.proofUrl ? { label: "", url: m.proofUrl, week: wkOf(m.achievedWeek) ?? wkOf(m.targetWeek)! } : null,
+    tasks: (byMicro.get(m.id) ?? []).sort((x, y) => (x.planPosition ?? Infinity) - (y.planPosition ?? Infinity) || x.createdAt.getTime() - y.createdAt.getTime()).map(taskOf),
+    ...(m.values ? { values: m.values as Record<string, string | number> } : {}),
+    ...(m.reopened ? { reopened: (() => { const r = m.reopened as { week: string; on: string; tasks: number }; return { week: weekIndexOf(r.week), on: r.on, tasks: r.tasks }; })() } : {}),
   });
+  const project: Project = {
+    id: projectId, name: proj.name, client: "", type: "", portfolio: "", custom: {}, leadId, status: "active",
+    startWeek: 0, endWeek: 0, startDate: "", endDate: "",
+    members: active.map((m) => ({ personId: m.userId, role: m.role, planned: {}, actual: {} })),
+    plan: {
+      agreed: false,
+      items: items.map((it): PlanItem => ({
+        id: it.id, level: it.level, name: it.name, start: wkOf(it.startWeek), end: wkOf(it.endWeek),
+        ...(it.parentId ? { parentId: it.parentId } : {}), ...(it.color ? { color: it.color } : {}),
+        ...(it.plannedStart ? { plannedStart: wkOf(it.plannedStart)! } : {}), ...(it.plannedEnd ? { plannedEnd: wkOf(it.plannedEnd)! } : {}),
+        ...(it.drawnOn ? { drawnOn: iso(it.drawnOn)! } : {}),
+      })),
+    },
+    deliverables: dels.map((d): Deliverable => ({
+      id: d.id, projectId, activityId: d.workstreamId, title: d.title, ownerId: d.ownerId ?? leadId, status: d.status, weight: d.weight,
+      startDate: iso(d.startDate)!, baseline: iso(d.dueDate)!, deliveredOn: iso(d.deliveredOn),
+      ...(d.agreedDate ? { agreedDate: iso(d.agreedDate)! } : {}), ...(d.drawnOn ? { drawnOn: iso(d.drawnOn)! } : {}),
+      links: Array.isArray(d.links) ? (d.links as { label: string; url: string }[]) : [],
+      ...(d.values ? { values: d.values as Record<string, string | number> } : {}),
+      micros: micros.filter((m) => m.deliverableId === d.id).map(microOf),
+    })),
+    // The project's own open tasks that are not under any micro achievement yet ("Not in the plan yet").
+    unplanned: tasks.filter((t) => !t.microAchievementId && !t.completedAt).map(taskOf),
+    blockers: [], checkins: {},
+  };
+  const data: PlanData = {
+    today, project, people: allPeople, version: proj.planVersion,
+    taskMeta: Object.fromEntries(tasks.map((t): [string, TaskMeta] => [t.id, {
+      updatedAt: t.updatedAt.toISOString(), approverId: t.approverId, canClose: canClose(user.id, a.role, t),
+      awaitingApproval: awaiting(t), openSubtasks: t._count.subtasks, sectionId: t.sectionId,
+    }])),
+    viewer: { id: user.id, role: a.role, canEdit: a.role !== "VIEWER" && !a.project.archivedAt },
+  };
+  const ds = buildDs(cfg, data);
+  fitSpan(project, ds.current);
+  return { data, ds, access: a };
+}
+
+// ---------------------------------------------------------------- saving the difference a change made
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const allTasks = (p: Project) => [
+  ...p.deliverables.flatMap((d) => d.micros.flatMap((m) => m.tasks.map((t, i) => ({ t, micro: m.id as string | null, pos: i as number | null })))),
+  ...p.unplanned.map((t) => ({ t, micro: null as string | null, pos: null as number | null })),
+];
+
+/** Complete or reopen one of the project's tasks inside a plan change, the way List and Board do (Done section, subtasks). */
+async function setTaskDone(tx: Tx, user: Actor, role: Role, id: string, done: boolean) {
+  const t = await tx.task.findUnique({ where: { id } });
+  if (!t || t.deletedAt || !!t.completedAt === done) return;
+  if (done) {
+    if (!canClose(user.id, role, t)) throw new ApiError(403, `Only the approver, the Leader or an Admin can close “${t.title}”.`);
+    const now = new Date();
+    const doneSec = await tx.section.findFirstOrThrow({ where: { projectId: t.projectId, isDone: true } });
+    const subs = await tx.task.findMany({ where: { parentId: id, deletedAt: null, completedAt: null }, select: { id: true } });
+    await tx.task.update({ where: { id }, data: { completedAt: now, sectionId: doneSec.id, previousSectionId: t.sectionId === doneSec.id ? t.previousSectionId : t.sectionId } });
+    if (subs.length) await tx.task.updateMany({ where: { id: { in: subs.map((s) => s.id) } }, data: { completedAt: now } });
+    await logAction(tx, { actorId: user.id, projectId: t.projectId, targetType: "task", targetId: id, action: "task.completed", primary: false,
+      before: { sectionId: t.sectionId, completedAt: null, previousSectionId: t.previousSectionId },
+      after: { completedAt: now.toISOString(), subtasksCompleted: subs.length, subtaskIds: subs.map((s) => s.id), byPlan: true } });
+  } else {
+    const prev = t.previousSectionId ? await tx.section.findFirst({ where: { id: t.previousSectionId, projectId: t.projectId, isDone: false } }) : null;
+    const dest = prev ?? (await tx.section.findFirst({ where: { projectId: t.projectId, isDone: false }, orderBy: { position: "asc" } }));
+    await tx.task.update({ where: { id }, data: { completedAt: null, ...(dest ? { sectionId: dest.id } : {}), previousSectionId: null } });
+    await logAction(tx, { actorId: user.id, projectId: t.projectId, targetType: "task", targetId: id, action: "task.reopened", primary: false,
+      before: { completedAt: t.completedAt, sectionId: t.sectionId }, after: { completedAt: null, byPlan: true } });
+  }
+}
+
+async function persist(tx: Tx, user: Actor, role: Role, before: Project, after: Project) {
+  const pid = after.id;
+  // Rows: plan items, then deliverables, then micro achievements (each needs the one before it).
+  const bItems = new Map(before.plan.items.map((x, i) => [x.id, { x, i }]));
+  const aItems = after.plan.items;
+  for (const [i, it] of aItems.entries()) {
+    const row = {
+      level: it.level, name: it.name, startWeek: wk(it.start), endWeek: wk(it.end), plannedStart: wk(it.plannedStart), plannedEnd: wk(it.plannedEnd),
+      drawnOn: atOrNull(it.drawnOn), color: it.color ?? null, parentId: it.parentId ?? null, position: i,
+    };
+    const was = bItems.get(it.id);
+    if (!was) await tx.planItem.create({ data: { id: it.id, projectId: pid, ...row } });
+    else if (!same(was.x, it) || was.i !== i) await tx.planItem.update({ where: { id: it.id }, data: row });
+  }
+  const bDels = new Map(before.deliverables.map((d, i) => [d.id, { d, i }]));
+  const stripD = (x: Deliverable) => ({ ...x, micros: undefined });
+  for (const [i, d] of after.deliverables.entries()) {
+    const row = {
+      workstreamId: d.activityId!, title: d.title, ownerId: d.ownerId ?? null, status: d.status, weight: d.weight, startDate: at(d.startDate),
+      dueDate: at(d.baseline), agreedDate: atOrNull(d.agreedDate), deliveredOn: atOrNull(d.deliveredOn), drawnOn: atOrNull(d.drawnOn),
+      links: d.links ?? [], values: d.values ?? undefined, position: i,
+    };
+    const was = bDels.get(d.id);
+    if (!was) await tx.planDeliverable.create({ data: { id: d.id, projectId: pid, ...row } });
+    else if (!same(stripD(was.d), stripD(d)) || was.i !== i) await tx.planDeliverable.update({ where: { id: d.id }, data: row });
+  }
+  const bMicros = new Map(before.deliverables.flatMap((d) => d.micros).map((m) => [m.id, m]));
+  const aMicros = after.deliverables.flatMap((d) => d.micros);
+  const stripM = (x: Micro) => ({ ...x, tasks: undefined });
+  for (const m of aMicros) {
+    const row = {
+      workstreamId: m.activityId!, deliverableId: m.deliverableId, title: m.title, doneMeans: m.doneMeans, ownerId: m.ownerId, weight: m.weight,
+      status: m.status, targetWeek: wk(m.targetWeek)!, commitments: commitmentsOut(m.commitments) as object[], achievedWeek: wk(m.achievedWeek),
+      order: m.order ?? null, addedOn: atOrNull(m.addedOn), proofUrl: m.evidence?.url || null,
+      reopened: m.reopened ? { week: weekStartOf(m.reopened.week), on: m.reopened.on, tasks: m.reopened.tasks } : undefined,
+      values: m.values ?? undefined,
+    };
+    const was = bMicros.get(m.id);
+    if (!was) await tx.microAchievement.create({ data: { id: m.id, projectId: pid, ...row } });
+    else if (!same(stripM(was), stripM(m))) {
+      await tx.microAchievement.update({ where: { id: m.id }, data: row });
+      if (was.reopened && !m.reopened) await tx.$executeRaw`UPDATE "MicroAchievement" SET "reopened" = NULL WHERE id = ${m.id}`;
+    }
+  }
+  // Removed rows: micro achievements, then deliverables, then plan items. Their tasks stay, back on the list.
+  const aMicroIds = new Set(aMicros.map((m) => m.id));
+  const goneMicros = [...bMicros.keys()].filter((id) => !aMicroIds.has(id));
+  if (goneMicros.length) {
+    await tx.task.updateMany({ where: { microAchievementId: { in: goneMicros } }, data: { microAchievementId: null, planPosition: null } });
+    await tx.microAchievement.deleteMany({ where: { id: { in: goneMicros }, projectId: pid } });
+  }
+  const aDelIds = new Set(after.deliverables.map((d) => d.id));
+  const goneDels = [...bDels.keys()].filter((id) => !aDelIds.has(id));
+  if (goneDels.length) await tx.planDeliverable.deleteMany({ where: { id: { in: goneDels }, projectId: pid } });
+  const aItemIds = new Set(aItems.map((x) => x.id));
+  const goneItems = [...bItems.keys()].filter((id) => !aItemIds.has(id));
+  if (goneItems.length) await tx.planItem.deleteMany({ where: { id: { in: goneItems }, projectId: pid } });
+
+  // The project's tasks: their place in the plan, due day, hours and done state. Name and owner change on the task itself.
+  const bTasks = new Map(allTasks(before).map((x) => [x.t.id, x]));
+  const seen = new Set<string>();
+  const hours = (t: Task, k: string) => (typeof t.values?.[k] === "number" ? (t.values[k] as number) : null);
+  for (const x of allTasks(after)) {
+    seen.add(x.t.id);
+    const was = bTasks.get(x.t.id);
+    if (!was) continue; // a plan change never makes a task; new tasks come through the task routes
+    const data: Record<string, unknown> = {};
+    if (was.micro !== x.micro) data.microAchievementId = x.micro;
+    if (was.pos !== x.pos || was.micro !== x.micro) data.planPosition = x.pos;
+    if (was.t.dueDate !== x.t.dueDate && x.t.dueDate) data.dueDate = parseDueDate(x.t.dueDate);
+    if (hours(was.t, "hours_planned") !== hours(x.t, "hours_planned")) data.plannedHours = hours(x.t, "hours_planned");
+    if (hours(was.t, "hours_taken") !== hours(x.t, "hours_taken")) data.actualHours = hours(x.t, "hours_taken");
+    if (Object.keys(data).length) await tx.task.updateMany({ where: { id: x.t.id, projectId: pid, deletedAt: null }, data });
+    const wasDone = category(cfg, "task", was.t.status) === "done", isDone = category(cfg, "task", x.t.status) === "done";
+    if (wasDone !== isDone) await setTaskDone(tx, user, role, x.t.id, isDone);
+  }
+  // A task that left the plan with its micro achievement is back on the list (a plan change never deletes a task).
+  for (const [id, was] of bTasks) if (!seen.has(id) && was.micro) await tx.task.updateMany({ where: { id, projectId: pid }, data: { microAchievementId: null, planPosition: null } });
+}
+
+// ---------------------------------------------------------------- reading
+
+/** The plan as the screen draws it. Promises that have come due on the clock are made first, as the tracker does. */
+export async function getPlan(user: Actor, projectId: string): Promise<PlanData> {
+  const first = await load(db, user, projectId);
+  const p = first.data.project;
+  const before = structuredClone(p);
+  const tidied = M.tidyPostponements(cfg, first.ds) + M.autoPromise(cfg, first.ds, p.deliverables.flatMap((d) => d.micros));
+  if (!tidied || !first.data.viewer.canEdit) return first.data;
+  // Saved quietly: the clock made these, nobody did.
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
+    await persist(tx, user, first.access.role, before, p);
+  });
+  return (await load(db, user, projectId)).data;
+}
+
+// ---------------------------------------------------------------- one change
+
+const resolveArgs = (args: unknown[], ds: Dataset) => args.map((a) => (a === CFG_ARG ? cfg : a === DS_ARG ? ds : a));
+
+/** Check what one engine call may touch before it runs. */
+function guard(op: Op, ds: Dataset, projectId: string) {
+  if (!op || typeof op.fn !== "string" || !PLAN_OPS.has(op.fn) || !Array.isArray(op.args)) throw new ApiError(400, "That change is not allowed here.");
+  const ids = op.args.filter((a): a is string => typeof a === "string" && a !== CFG_ARG && a !== DS_ARG);
+  if ((op.fn === "renameItem" || op.fn === "setOwner") && (ids[0] === projectId || ds.task.has(ids[0] ?? ""))) {
+    throw new ApiError(400, "Change a task's name or owner on the task itself.");
+  }
+  if (op.fn === "setOwner" && !ds.project.get(projectId)!.members.some((m) => m.personId === ids[1])) throw new ApiError(400, "Choose someone on this project.");
+  if (op.fn === "setDeliverableOwner" && !ds.project.get(projectId)!.members.some((m) => m.personId === ids[1])) throw new ApiError(400, "Choose someone on this project.");
+  const fn = (M as unknown as Record<string, unknown>)[op.fn];
+  if (typeof fn !== "function") throw new ApiError(400, "That change is not allowed here.");
+  return fn as (...a: unknown[]) => unknown;
+}
+
+type EditBody = { label: string; seed: string; ops: Op[] };
+const editBodyOk = (b: unknown): b is EditBody => {
+  const x = b as Partial<EditBody> | null;
+  return !!x && typeof x.label === "string" && x.label.length <= 500 && typeof x.seed === "string" && /^[a-z0-9]{4,40}$/.test(x.seed)
+    && Array.isArray(x.ops) && x.ops.length > 0 && x.ops.length <= 50;
+};
+
+/** Check the caller may change this project's plan, before the body is read (APL-2651). */
+export async function checkPlanWrite(user: Actor, projectId: string) {
+  requireWrite(await projectAccess(user, projectId, { write: true }));
+}
+
+/**
+ * Apply one change made on the Timeline: the engine calls it made, replayed on the saved plan, saved as the difference,
+ * and logged once ("plan.edit") with the plan as it was, so Undo puts it back.
+ */
+export async function editPlan(user: Actor, projectId: string, body: unknown): Promise<PlanData> {
+  if (!editBodyOk(body)) throw new ApiError(400, "That change could not be read.");
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
+    const a = await projectAccess(user, projectId, { write: true, tx });
+    requireWrite(a);
+    const { data, ds } = await load(tx, user, projectId, a);
+    const p = data.project;
+    // Rows keep the place they are shown in: the order as shown is saved before the change (as the tracker does).
+    M.freezeOrder(p);
+    const before = structuredClone(p);
+    M.seedIds(body.seed);
+    try {
+      for (const op of body.ops) {
+        guard(op, ds, projectId)(...resolveArgs(op.args, ds));
+        reindex(ds);
+      }
+    } finally { M.seedIds(null); }
+    if (same(before, p)) return;
+    await persist(tx, user, a.role, before, p);
+    const version = data.version + 1;
+    await tx.project.update({ where: { id: projectId }, data: { planVersion: version } });
+    await logAction(tx, { actorId: user.id, projectId, targetType: "plan", targetId: projectId, action: "plan.edit",
+      before: { project: before, version: data.version }, after: { label: body.label, version } });
+    const ctx = reqCtx.getStore();
+    if (ctx) ctx.undoLabel = body.label;
+  }, { timeout: 20000 });
+  return (await load(db, user, projectId)).data;
+}
+
+/** Undo of one plan change: is the plan still as that change left it? */
+export async function planUnchangedSince(projectId: string, version: unknown) {
+  // project-lookup-ok: only called by Undo after its own access check on this project.
+  const p = await db.project.findUnique({ where: { id: projectId }, select: { planVersion: true } });
+  return !!p && p.planVersion === version;
+}
+
+/** Put the plan back as it was before one change (inside Undo's transaction). */
+export async function restorePlan(tx: Tx, user: Actor, projectId: string, snapshot: Project) {
+  await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
+  const a = await projectAccess(user, projectId, { write: true, tx });
+  requireWrite(a);
+  const { data } = await load(tx, user, projectId, a);
+  // Tasks gone since (in Trash) stay gone: only what is still there is put back.
+  const live = new Set(allTasks(data.project).map((x) => x.t.id));
+  const keep = (list: Task[]) => list.filter((t) => live.has(t.id));
+  for (const d of snapshot.deliverables) for (const m of d.micros) m.tasks = keep(m.tasks);
+  snapshot.unplanned = keep(snapshot.unplanned);
+  await persist(tx, user, a.role, data.project, snapshot);
+  await tx.project.update({ where: { id: projectId }, data: { planVersion: { increment: 1 } } });
+}
+
+// ---------------------------------------------------------------- a new task under a micro achievement
+
+/**
+ * A new project task typed under a micro achievement: due on that week's last working day (as the tracker adds tasks),
+ * owned by the micro achievement's owner when they may hold tasks, else by whoever adds it.
+ */
+/** Before the body is read: the micro achievement exists and the caller may change its project (outsiders get its 404). */
+export async function checkMicroWrite(user: Actor, microId: string) {
+  const m = await db.microAchievement.findUnique({ where: { id: microId }, select: { projectId: true } });
+  if (!m) throw notFound("Micro achievement");
+  const a = await projectAccess(user, m.projectId, { write: true }).catch((e) => { throw e instanceof ApiError && e.status === 404 ? notFound("Micro achievement") : e; });
+  requireWrite(a);
+}
+
+export async function addMicroTask(user: Actor, microId: string, input: { title: string; assigneeId?: string; plannedHours?: number | null }) {
+  const m = await db.microAchievement.findUnique({ where: { id: microId } });
+  if (!m) throw notFound("Micro achievement");
+  const a = await projectAccess(user, m.projectId, { write: true }).catch((e) => { throw e instanceof ApiError && e.status === 404 ? notFound("Micro achievement") : e; });
+  requireWrite(a);
+  const cat = category(cfg, "commitment", m.status);
+  if (cat === "done" || cat === "dropped") throw new ApiError(409, "Reopen it first to add work.");
+  const cs = commitmentsIn(m.commitments);
+  const week = cs.length ? cs[cs.length - 1].week : wkOf(m.targetWeek)!;
+  const ownerWorks = await db.projectMember.findFirst({ where: { projectId: m.projectId, userId: m.ownerId, role: { in: ["LEADER", "EDITOR"] } } });
+  const last = await db.task.aggregate({ where: { microAchievementId: microId, deletedAt: null }, _max: { planPosition: true }, _count: true });
+  const id = await createTask(user, m.projectId, {
+    title: input.title, dueDate: lastWorkingDay(weekStartOf(week)), assigneeId: input.assigneeId ?? (ownerWorks ? m.ownerId : user.id),
+    microAchievementId: microId, plannedHours: input.plannedHours ?? null,
+  });
+  await db.task.update({ where: { id }, data: { planPosition: Math.max(last._max.planPosition ?? -1, last._count - 1) + 1 } });
+  return { id };
 }

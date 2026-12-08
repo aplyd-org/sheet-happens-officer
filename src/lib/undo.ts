@@ -10,6 +10,11 @@ import { UNDO_LABELS, isTooOldToUndo, isUndoable } from "@/lib/undoable";
 import { undoRecord } from "@/lib/records";
 import { commentsEnabled, isCommentAction } from "@/lib/flags";
 import { assertCommentRoom } from "@/lib/comments";
+import { planUnchangedSince, restorePlan } from "@/lib/plan";
+
+/** What the Undo toast and the Activity screen call an action: a Timeline change names itself ("X moved to the week of 14 Dec"). */
+const labelOf = (row: { action: string; afterState: unknown }) =>
+  row.action === "plan.edit" && typeof (row.afterState as { label?: unknown } | null)?.label === "string" ? (row.afterState as { label: string }).label : UNDO_LABELS[row.action];
 
 type Conflict = { field: string; before: unknown; after: unknown; now: unknown };
 type Plan = { conflicts: Conflict[]; apply: (tx: Tx) => Promise<void>; subject?: string; fields?: string };
@@ -75,6 +80,15 @@ async function plan(row: any, user: Actor, projectId: string): Promise<Plan> {
   const f = (row.afterState ?? {}) as any;
   const id = row.targetId as string;
   switch (row.action as string) {
+    case "plan.edit": {
+      // The whole plan as it was goes back. Someone else's plan change since is the conflict to warn about.
+      const unchanged = await planUnchangedSince(projectId, f.version);
+      return {
+        conflicts: unchanged ? [] : [{ field: "Plan", before: "As it was", after: "After your change", now: "Changed again since" }],
+        subject: typeof f.label === "string" ? f.label : "Plan change", fields: "Plan",
+        apply: (tx) => restorePlan(tx, user, projectId, b.project),
+      };
+    }
     case "task.updated": {
       const t = await liveTask(id, projectId);
       const now: Record<string, unknown> = { title: t.title, description: t.description, dueDate: t.dueDate, priority: t.priority, blocked: t.blocked, blockedReason: t.blockedReason };
@@ -440,7 +454,7 @@ async function conflictError(row: Awaited<ReturnType<typeof prepare>>["row"], p:
   const later = await db.actionLog.findMany({ where: { targetType: row.targetType, targetId: row.targetId, createdAt: { gt: row.createdAt }, id: { not: row.id } }, include: { actor: { select: { name: true } } } });
   return bad("This changed after your action.", {
     needsConfirm: "conflict",
-    label: UNDO_LABELS[row.action],
+    label: labelOf(row),
     changedBy: [...new Set(later.filter((l) => l.actorId !== userId).map((l) => l.actor.name))],
     conflicts: await present(p.conflicts),
   });
@@ -476,7 +490,7 @@ export async function undoAction(user: Actor, logId: string, anyway = false) {
     await logAction(tx, {
       actorId: user.id, projectId, targetType: row.targetType as "task", targetId: row.targetId, action: "undo",
       before: { undoes: row.id, action: row.action, ...(commentId ? { commentId } : {}) },
-      after: { undoes: row.id, label: UNDO_LABELS[row.action], anyway: anyway && p.conflicts.length > 0, ...(commentId ? { commentId } : {}) },
+      after: { undoes: row.id, label: labelOf(row), anyway: anyway && p.conflicts.length > 0, ...(commentId ? { commentId } : {}) },
     });
     if (anyway && p.conflicts.length) {
       const later = await tx.actionLog.findMany({ where: { targetType: row.targetType, targetId: row.targetId, createdAt: { gt: row.createdAt }, id: { not: row.id }, actorId: { not: user.id } }, select: { actorId: true } });
@@ -486,5 +500,5 @@ export async function undoAction(user: Actor, logId: string, anyway = false) {
       await auditTx(tx, "UNDO_OVERRIDE", { actorId: user.id, targetId: row.targetId, targetType: row.targetType, data: { projectId, action: row.action } });
     }
   });
-  return { label: UNDO_LABELS[row.action], noticesSent: NOTIFYING.has(row.action), overrode: anyway && p.conflicts.length > 0 };
+  return { label: labelOf(row), noticesSent: NOTIFYING.has(row.action), overrode: anyway && p.conflicts.length > 0 };
 }
