@@ -37,8 +37,11 @@ function Plan({ projectId }: { projectId: string }) {
   const [outline, setOutline] = useOutline(projectId);
   return (
     <>
-      <div className="card"><div className="cardbody"><PlanGrid projectId={projectId} outline={outline} setOutline={setOutline} /></div></div>
-      <NotInPlan projectId={projectId} />
+      {/* One card: the plan, and right under it the project's tasks not in the plan yet. */}
+      <div className="card"><div className="cardbody">
+        <PlanGrid projectId={projectId} outline={outline} setOutline={setOutline} />
+        <NotInPlan projectId={projectId} />
+      </div></div>
     </>
   );
 }

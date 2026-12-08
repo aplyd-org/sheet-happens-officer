@@ -169,6 +169,10 @@ describe("a plan on the project's own tasks", () => {
     const add = await edit(leader, "draft", [{ fn: "addMicroInCell", args: ["$cfg", "$ds", projectId, wsId, thisWeek + 2, "Careers copy drafted", null, {}] }]);
     const draft = micros(add.json as Plan).find((m) => m.title === "Careers copy drafted")!;
     expect(draft.status).toBe("proposed");
+    // Rows keep the place they were shown in: the order is saved with the change, the new one last.
+    const row = micros(add.json as Plan) as unknown as { title: string; order: number | null }[];
+    expect(row.every((m) => typeof m.order === "number")).toBe(true);
+    expect(row.reduce((a, b) => (b.order! > a.order! ? b : a)).title).toBe("Careers copy drafted");
     await edit(leader, "placed", [{ fn: "placeTask", args: ["$cfg", "$ds", later, draft.id] }]);
     const r = await edit(leader, "removed", [{ fn: "removeMicro", args: ["$cfg", "$ds", draft.id] }]);
     expect(r.status, JSON.stringify(r.json)).toBe(200);

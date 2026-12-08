@@ -32,21 +32,10 @@ function capture(el: Element, id: number) {
 
 /** Width of an element, kept up to date. */
 /**
- * The plan scrolls inside its own box, sized to the window, so its months-and-weeks header (with the today mark) and
- * the level buttons above stay in view at every scroll position; it scrolls sideways in time with the names held.
+ * Tasks by aplyd: the plan does not scroll inside a box of its own. The page scrolls once, the plan and the tasks not in
+ * it yet together; the months-and-weeks header stays pinned at the top of the window, and the plan still scrolls sideways
+ * in time with the names held (the header follows it).
  */
-function useFitHeight() {
-  const ref = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const fitIt = () => { const el = ref.current; if (!el) return; const top = el.getBoundingClientRect().top + window.scrollY; el.style.maxHeight = `${Math.max(320, window.innerHeight - Math.min(top, window.innerHeight * 0.45) - 16)}px`; };
-    fitIt();
-    window.addEventListener('resize', fitIt);
-    const id = setTimeout(fitIt, 300);
-    return () => { window.removeEventListener('resize', fitIt); clearTimeout(id); };
-  }, []);
-  return ref;
-}
-
 function useWidth<T extends HTMLElement>() {
   const ref = useRef<T | null>(null);
   const [w, setW] = useState(0);
@@ -323,7 +312,8 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const router = useRouter();
   const p = ds.project.get(projectId);
   const [wrapRef, wrapW] = useWidth<HTMLDivElement>();
-  const scrollRef = useFitHeight();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const headRef = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   // Re-ordering in the left column: what is held (a micro achievement within its workstream, or a task), and where it would land.
   const [reorder, setReorder] = useState<{ kind: 'micro' | 'task'; id: string; group: string; y: number; target: { id: string; after: boolean } | { micro: string } | null } | null>(null);
@@ -1004,7 +994,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const showTodayBtn = width > avail + 4;
   const showDelivLine = layerOf(cfg, 'project', 'deliverables') === 'glance' && p.deliverables.length > 0;
   return (
-    <div ref={wrapRef} className={`plangrid ${compact ? 'compact' : ''}`} data-week-end={ds.weeks[ds.current].end} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { setDrag(null); setTip(null); }}
+    <div ref={wrapRef} className={`plangrid ${compact ? 'compact' : ''}`} data-week-end={ds.weeks[ds.current].end} data-first={first} data-colw={colW} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { setDrag(null); setTip(null); }}
       onPointerDownCapture={(e) => {
         // On a touch screen there is no pointing: tapping a row selects it, which shows its controls.
         if (e.pointerType !== 'touch') return;
@@ -1038,9 +1028,11 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
           {showDelivLine && <span className="right row wrap" style={{ gap: 12 }}><DeliverablesLine projectId={p.id} /></span>}
         </div>
       )}
-      <div className="pg-scroll" ref={scrollRef}>
+      <div className="pg-headwrap" ref={headRef}>
+        <div style={{ width: labelW + width }}><Header s={s} first={first} last={last} colW={colW} labelW={labelW} /></div>
+      </div>
+      <div className="pg-scroll" ref={scrollRef} onScroll={(e) => { if (headRef.current) headRef.current.scrollLeft = e.currentTarget.scrollLeft; }}>
         <div style={{ width: labelW + width }}>
-          <Header s={s} first={first} last={last} colW={colW} labelW={labelW} />
           {/* An empty plan offers the templates from settings, in one line; gone once anything is drawn or one is picked. */}
           {editable && !compact && !p.plan.items.length && !p.deliverables.length && cfg.templates.length > 0 && (
             <div className="pg-row pg-startfrom" style={{ ...grid, minHeight: 36 }}>

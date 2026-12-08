@@ -810,8 +810,18 @@ textarea.editinput { min-height: 64px; }
 
 
   /* Tasks by aplyd: "Not in the plan yet", the project's own tasks waiting for a micro achievement. */
-  .notinplan { margin-top: 12px; }
+  .notinplan { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .nip-row.draggable { cursor: grab; }
+  .nip-row .pg-grip { touch-action: none; }
+  .nip-row.draggable:hover { background: var(--surface-2); }
+  .nip-row.held { opacity: 0.45; }
+  .nip-ghost { position: fixed; pointer-events: none; z-index: 100; max-width: 460px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .nip-row .taskline { position: relative; }
   .nip-row .pg-grip { position: static; transform: none; flex: none; }
   .toast.plain { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; }
+  /* Tasks by aplyd: one page scroll. The header rides at the top of the window while the plan is in view. */
+  .pg-headwrap { position: sticky; top: 0; z-index: 8; overflow: hidden; border: 1px solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--surface-2); }
+  .pg-headwrap + .pg-scroll { border-top: 0; border-radius: 0 0 8px 8px; overflow-y: hidden; }
 }
+/* While a task is pulled from the list, nothing on the page gets selected. */
+body.tl-dragging, body.tl-dragging * { user-select: none; cursor: grabbing !important; }

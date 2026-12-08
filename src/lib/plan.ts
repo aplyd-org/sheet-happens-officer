@@ -311,9 +311,10 @@ export async function editPlan(user: Actor, projectId: string, body: unknown): P
     requireWrite(a);
     const { data, ds } = await load(tx, user, projectId, a);
     const p = data.project;
-    // Rows keep the place they are shown in: the order as shown is saved before the change (as the tracker does).
-    M.freezeOrder(p);
+    // Rows keep the place they are shown in: the order as shown is saved with the change (as the tracker does).
     const before = structuredClone(p);
+    M.freezeOrder(p);
+    const frozen = structuredClone(p);
     M.seedIds(body.seed);
     try {
       for (const op of body.ops) {
@@ -321,7 +322,8 @@ export async function editPlan(user: Actor, projectId: string, body: unknown): P
         reindex(ds);
       }
     } finally { M.seedIds(null); }
-    if (same(before, p)) return;
+    // A change that changed nothing saves nothing, not even the order.
+    if (same(frozen, p)) return;
     await persist(tx, user, a.role, before, p);
     const version = data.version + 1;
     await tx.project.update({ where: { id: projectId }, data: { planVersion: version } });
