@@ -832,6 +832,10 @@ textarea.editinput { min-height: 64px; }
   .pg-toolbar > .pg-mode, .pg-toolbar > .pg-scale, .pg-toolbar > .btn { align-self: center; }
   .pg-toolbar > .btn { height: 28px; padding: 0 11px; font-size: 12.5px; }
   /* A phase's ⋯: right after its name, shown when the phase is pointed at (not every phase when the band is). */
+  /* A long phase name is cut with "…"; pointed at, it shows in full just above the phase. */
+  .pg-phase .pg-name { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pg-phase .pg-name .editable { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .pg-phasetip { transform: translateY(-100%); max-width: min(520px, calc(100vw - 16px)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pg-phase .pg-phmenu { position: relative; z-index: 2; flex: none; margin-left: 2px; display: inline-flex; }
   .pg-band .pg-phase .menubtn { opacity: 0; min-height: 20px; height: 20px; background: transparent; border-color: transparent; }
   .pg-band .pg-phase:hover .menubtn, .pg-band .pg-phase .menubtn:focus-visible, .pg-band .pg-phase .menubtn[aria-expanded=true], .pg-band.tsel .pg-phase .menubtn { opacity: 1; }

@@ -369,6 +369,8 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const dropCls = (id: string) => (reorder?.target && 'id' in reorder.target && reorder.target.id === id ? (reorder.target.after ? 'drop-below' : 'drop-above') : reorder?.target && 'micro' in reorder.target && reorder.target.micro === id ? 'drop-into' : '');
   // The phase whose colours are open.
   const [picker, setPicker] = useState<string | null>(null);
+  // Tasks by aplyd: a phase whose name is cut short shows it in full above the phase while pointed at.
+  const [phaseTipAt, setPhaseTipAt] = useState<{ id: string; left: number; right: number; top: number } | null>(null);
   const closePicker = useCallback(() => setPicker(null), []);
   // Where the pointer is while a box or a task's mark is dragged: the landing week or day shows beside it.
   const [tip, setTip] = useState<{ x: number; y: number } | null>(null);
@@ -1139,7 +1141,15 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                     // Its own colour (chosen, else by its order); status is a small dot before the name, only when late or at risk.
                     <div key={it.id} className={`pg-phase ${picker === it.id ? 'picking' : ''}`} data-id={it.id} data-lane={lanes.get(it.id) ?? 0} data-color={M.phaseColorOf(cfg, p, it)?.key ?? ''} title={phaseTip(it)}
                       style={{ left: x(v.start), width: (v.end - v.start + 1) * colW, ...(nLanes > 1 ? { top: 6 + (lanes.get(it.id) ?? 0) * laneH, bottom: 'auto', height: laneH - 8 } : {}), ...cssVar(M.phaseColorOf(cfg, p, it)?.value ?? 'var(--border-strong)') }}
-                      onPointerDown={(e) => down(e, { kind: 'move', itemId: it.id, from: weekAt(e.clientX, e.currentTarget.parentElement!), startAt: v.start!, endAt: v.end! })}>
+                      onMouseEnter={(e) => {
+                        // Cut short: the name (or the box inside it that holds the text) is narrower than its text.
+                        const cut = [...e.currentTarget.querySelectorAll<HTMLElement>('.pg-name, .pg-name .editable')].some((el) => el.scrollWidth > el.clientWidth + 1);
+                        if (!cut) return;
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setPhaseTipAt({ id: it.id, left: r.left, right: r.right, top: r.top });
+                      }}
+                      onMouseLeave={() => setPhaseTipAt(null)}
+                      onPointerDown={(e) => { setPhaseTipAt(null); down(e, { kind: 'move', itemId: it.id, from: weekAt(e.clientX, e.currentTarget.parentElement!), startAt: v.start!, endAt: v.end! }); }}>
                       {canMove && <span className="pg-handle l" onPointerDown={(e) => down(e, { kind: 'start', itemId: it.id, from: weekAt(e.clientX, e.currentTarget.parentElement!.parentElement!), startAt: v.start!, endAt: v.end! })} />}
                       <span className="pg-name" onPointerDown={(e) => e.stopPropagation()}>
                         {editable ? <EditText value={it.name} onSave={(nm) => s.edit(p.id, nm, (dd) => M.renamePlanItem(dd, p.id, it.id, nm))} /> : it.name}
@@ -1385,6 +1395,14 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
       </div>
       {!compact && <KeyFold><PlanKey /></KeyFold>}
       {readOnly && <div style={{ marginTop: 6 }}><button className="btn sm" onClick={() => router.push(planHref('plan', { p: p.id }))}>{t('open_plan')} ›</button></div>}
+      {phaseTipAt && !drag && !picker && typeof document !== 'undefined' && (() => {
+        const ph = items.find((i) => i.id === phaseTipAt.id);
+        return ph ? createPortal(
+          // Over the phase's left edge; in the window's right half, ending at its right edge, so it stays on the page.
+          <div className="pg-landtip pg-phasetip" style={phaseTipAt.left > window.innerWidth / 2
+            ? { left: Math.min(window.innerWidth - 8, phaseTipAt.right), top: Math.max(8, phaseTipAt.top - 6), transform: 'translate(-100%, -100%)' }
+            : { left: Math.max(8, phaseTipAt.left), top: Math.max(8, phaseTipAt.top - 6) }}>{phaseTip(ph)}</div>, portalRoot()) : null;
+      })()}
       {/* While a box or a task's mark is dragged, where it will land shows beside the pointer. */}
       {tip && drag?.dragged && !drag.fixed && (drag.micro || drag.task) && typeof document !== 'undefined' && createPortal(
         // Beside the pointer, on the side with room (left of it in the window's right half, below it near the top), so it stays on the page.
