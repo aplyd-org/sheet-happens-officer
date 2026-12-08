@@ -652,6 +652,11 @@ export const DEFAULT_CONFIG: Config = {
     open_subtasks_q_one: 'It has 1 open subtask. Tick it too?',
     tick_all_subtasks: 'Tick all',
     not_saved: 'That change was not saved.',
+    scale_label: 'Show',
+    scale_tip: 'How closely to look: months to set phases, weeks for micro achievements, days for tasks',
+    scale_days: 'Days',
+    scale_weeks: 'Weeks',
+    scale_months: 'Months',
   },
 
   levels: [

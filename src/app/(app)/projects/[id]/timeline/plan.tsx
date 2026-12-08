@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { HealthKey, LevelDef } from '@/lib/timeline/types';
 import { carryCount, category, deliverableProgress, fill, microWeeksLate, weekOver, withFacts, planView, weekOf, type ActivityRoll } from '@/lib/timeline/analysis';
 import { WEEKDAYS, addDays, dayOfWeek, diffDays, lastWorkingDay, parse, range, short, workingDays } from '@/lib/timeline/dates';
@@ -10,7 +10,7 @@ import { fieldUsed } from '@/lib/timeline/fields';
 import type { Micro, PlanItem, Project } from '@/lib/timeline/model';
 import { M, portalRoot } from './store';
 import type { MoveLimits } from '@/lib/timeline/mutate';
-import { load, save, useStore } from './store';
+import { load, save, usePersist, useStore } from './store';
 import { AddLine, EditText } from './edit';
 import { ItemLink, OutcomeButtons, barBefore, itemSpec, microMoveLabel, slipColor } from './panels';
 import { bandColor, cssVar } from './ui';
@@ -148,7 +148,16 @@ export function planHref(z: Addr, opts: { p?: string; w?: number; a?: string; m?
 
 
 
+/**
+ * Tasks by aplyd: how closely the plan is looked at. Months to set phases that run for months, Weeks (the tracker's own
+ * view) for micro achievements, Days for tasks. Only the drawing changes: the plan is kept in weeks, as the tracker keeps it.
+ */
+export type Scale = 'days' | 'weeks' | 'months';
+const ScaleCtx = createContext<{ scale: Scale; todayX: number | null; weeks: { start: string; end: string }[]; today: string }>({ scale: 'weeks', todayX: null, weeks: [], today: '' });
+const monthOf = (weeks: { start: string }[], w: number) => weeks[Math.min(Math.max(0, w), weeks.length - 1)].start.slice(0, 7);
+
 function Header({ s, first, last, colW, labelW, label }: { s: S; first: number; last: number; colW: number; labelW: number; label?: ReactNode }) {
+  const { scale } = useContext(ScaleCtx);
   const { ds } = s;
   const months: { label: string; span: number; key: string }[] = [];
   for (let w = first; w <= last; w++) {
@@ -161,7 +170,8 @@ function Header({ s, first, last, colW, labelW, label }: { s: S; first: number; 
   }
   return (
     <div className="pg-head" style={{ gridTemplateColumns: `${labelW}px ${(last - first + 1) * colW}px` }}>
-      <div className="pg-headlabel">{label}</div>
+      {/* In Months a month is too narrow for its year: the years in view sit in the corner. */}
+      <div className="pg-headlabel">{label ?? (scale === 'months' ? <span className="pg-years">{[...new Set([ds.weeks[first].start.slice(0, 4), ds.weeks[last].start.slice(0, 4)])].join('–')}</span> : null)}</div>
       <div>
         <div className="pg-months">{months.map((m, i) => {
           // A month gets a label only if it fits its own width: with the year, then without, else none.
@@ -170,7 +180,17 @@ function Header({ s, first, last, colW, labelW, label }: { s: S; first: number; 
           const text = m.label.length * 6.4 <= room ? m.label : shortLabel.length * 6.4 <= room ? shortLabel : '';
           return <div key={i} style={{ width: m.span * colW }} title={m.label}>{text}</div>;
         })}</div>
-        {colW >= 22 && (
+        {scale === 'days' && (
+          // One column a day: its date; weekends shaded, today marked, each week's first day ruled.
+          <div className="pg-weeks pg-days">
+            {Array.from({ length: (last - first + 1) * 7 }, (_, i) => addDays(ds.weeks[first].start, i)).map((d, i) => {
+              const wd = dayOfWeek(d);
+              return <div key={d} style={{ width: colW / 7 }} className={`${d === ds.today ? 'now' : ''} ${wd === 0 || wd === 6 ? 'we' : ''} ${i % 7 === 0 ? 'wk' : ''}`}
+                title={`${WEEKDAYS[wd]} ${short(d)}${d === ds.today ? ` · ${s.t('today')}` : ''}`}>{parse(d).getDate()}</div>;
+            })}
+          </div>
+        )}
+        {scale === 'weeks' && colW >= 22 && (
           <div className="pg-weeks">
             {Array.from({ length: last - first + 1 }, (_, i) => first + i).map((w) => (
               <div key={w} style={{ width: colW }} className={w === ds.current ? 'now' : ''} title={`${s.t('week_of')} ${range(ds.weeks[w].start, ds.weeks[w].end)}${w === ds.current ? ` · ${s.t('this_week')}` : ''}`}>{parse(ds.weeks[w].start).getDate()}</div>
@@ -183,10 +203,27 @@ function Header({ s, first, last, colW, labelW, label }: { s: S; first: number; 
 }
 
 function GridLines({ first, last, colW, current }: { first: number; last: number; colW: number; current: number }) {
+  const { scale, todayX, weeks } = useContext(ScaleCtx);
+  const n = last - first + 1;
+  let cols: ReactNode = null;
+  if (scale === 'months' && weeks.length) {
+    // A line where each month begins; this week still shaded.
+    const starts = Array.from({ length: n }, (_, i) => first + i).filter((w, i) => i === 0 || monthOf(weeks, w) !== monthOf(weeks, w - 1));
+    cols = <>
+      {starts.map((w, i) => <div key={w} style={{ left: (w - first) * colW, width: ((starts[i + 1] ?? last + 1) - w) * colW }} />)}
+      {current >= first && current <= last && <div className="now nob" style={{ left: (current - first) * colW, width: colW }} />}
+    </>;
+  } else if (scale === 'days') {
+    // A faint line a day, a firm one where each week begins; weekends shaded.
+    cols = Array.from({ length: n * 7 }, (_, i) => {
+      const wd = (i + 1) % 7; // weeks start on Monday
+      return <div key={i} style={{ left: (i * colW) / 7, width: colW / 7 }} className={`day ${i % 7 === 0 ? 'wk' : ''} ${wd === 0 || wd === 6 ? 'we' : ''} ${first + Math.floor(i / 7) === current ? 'now' : ''}`} />;
+    });
+  } else if (colW >= 14) cols = Array.from({ length: n }, (_, i) => <div key={i} style={{ left: i * colW, width: colW }} className={first + i === current ? 'now' : ''} />);
   return (
     <div className="pg-grid" aria-hidden>
-      {colW >= 14 && Array.from({ length: last - first + 1 }, (_, i) => <div key={i} style={{ left: i * colW, width: colW }} className={first + i === current ? 'now' : ''} />)}
-      <div className="pg-today" style={{ left: (current - first) * colW + colW / 2 }} />
+      {cols}
+      <div className="pg-today" style={{ left: todayX ?? (current - first) * colW + colW / 2 }} />
     </div>
   );
 }
@@ -314,6 +351,18 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const [wrapRef, wrapW] = useWidth<HTMLDivElement>();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headRef = useRef<HTMLDivElement | null>(null);
+  // Days, Weeks or Months: each person's own choice, kept (Weeks until they pick).
+  const [scale, setScale] = usePersist<Scale>('scale', 'weeks');
+  // Days opens at today: the plan is wider than the window there.
+  useEffect(() => {
+    if (scale !== 'days') return;
+    const id = setTimeout(() => {
+      const el = scrollRef.current, today = el?.querySelector<HTMLElement>('.pg-today');
+      const label = el?.querySelector<HTMLElement>('.pg-label');
+      if (el && today) el.scrollTo({ left: Math.max(0, today.offsetLeft - (el.clientWidth - (label?.offsetWidth ?? 0)) / 3) });
+    }, 80);
+    return () => clearTimeout(id);
+  }, [scale, projectId]);
   const [drag, setDrag] = useState<Drag | null>(null);
   // Re-ordering in the left column: what is held (a micro achievement within its workstream, or a task), and where it would land.
   const [reorder, setReorder] = useState<{ kind: 'micro' | 'task'; id: string; group: string; y: number; target: { id: string; after: boolean } | { micro: string } | null } | null>(null);
@@ -364,23 +413,31 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const barCount = items.filter((i) => bars.some((b) => b.key === i.level)).length;
   const weeksUsed = items.flatMap((x) => [x.start, x.end]).filter((x): x is number => x !== null);
   // The first column stays put as the plan fills in: project start or this week, whichever is earlier.
-  const first = Math.max(0, Math.min(p.startWeek, ds.current, ...weeksUsed) - 1);
+  let first = Math.max(0, Math.min(p.startWeek, ds.current, ...weeksUsed) - 1);
   let last = Math.min(ds.weeks.length - 1, Math.max(p.endWeek, ds.current + 2, ...weeksUsed) + 3);
   if (!weeksUsed.length) last = Math.min(ds.weeks.length - 1, Math.max(last, first + 14));
+  // Months: at least a year in view, from the first week of a month to the last week of one.
+  const monthStart = (w: number) => { let i = w; while (i > 0 && monthOf(ds.weeks, i - 1) === monthOf(ds.weeks, w)) i--; return i; };
+  const monthEnd = (w: number) => { let i = w; while (i < ds.weeks.length - 1 && monthOf(ds.weeks, i + 1) === monthOf(ds.weeks, w)) i++; return i; };
+  if (scale === 'months' && !compact) { first = monthStart(first); last = monthEnd(Math.min(ds.weeks.length - 1, Math.max(last, first + 55))); }
   const n = last - first + 1;
   // Wider once rows are open, so a micro achievement keeps its name and one line of detail.
   const anyOpen = !compact && o.ws.some((id) => items.some((i) => i.id === id));
   const labelW = compact ? 150 : wrapW && wrapW < 700 ? 170 : anyOpen ? (wrapW >= 1300 ? 360 : wrapW >= 1100 ? 340 : 270) : wrapW >= 1100 ? 270 : 240;
   const avail = Math.max(0, (wrapW || 900) - labelW - 2);
-  const colW = Math.max(fit || compact ? 6 : cfg.views.timeline.minColWidth, avail / n);
+  // Weeks: the tracker's own sizing. Months: the whole range fits. Days: room for a day's date in each day (it scrolls sideways).
+  const colW = scale === 'months' && !compact ? Math.max(6, avail / n)
+    : scale === 'days' && !compact ? Math.max(cfg.views.timeline.minColWidth, avail / n, 7 * 24)
+    : Math.max(fit || compact ? 6 : cfg.views.timeline.minColWidth, avail / n);
   const width = Math.round(n * colW);
   const tall = !compact && barCount <= cfg.views.timeline.tallRowsUpTo;
   const rowH = compact ? 30 : tall ? 58 : 46;
   const x = (w: number) => (w - first) * colW;
   const weekOfDate = (iso: string) => { const i = ds.weeks.findIndex((wk) => wk.start <= iso && iso <= wk.end); return i < 0 ? first : i; };
   // Deliverable markers sit on the end of their week, on the bar's lower edge, clear of the week's number.
-  const xMarker = (iso: string) => x(weekOfDate(iso) + 1) - 1;
   const xDate = (iso: string) => ((diffDays(iso, ds.weeks[first].start) + 0.5) / 7) * colW;
+  // In Days a diamond sits at the end of its own day.
+  const xMarker = (iso: string) => (scale === 'days' ? ((diffDays(iso, ds.weeks[first].start) + 1) / 7) * colW - 1 : x(weekOfDate(iso) + 1) - 1);
   // A deliverable's label sits to the right of its diamond; where the timeline ends first, it sits to the left instead.
   const dlabelPos = (left: number, text: string): React.CSSProperties => {
     const need = Math.ceil(text.length * 6.6) + 30;
@@ -624,7 +681,12 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
     const base = d.itemId ? items.find((i) => i.id === d.itemId) : undefined;
     if (d.fixed) return;
     if (d.marker || d.micro) { setDrag({ ...d, endAt: w, startAt: w, moved: true }); return; }
-    if (d.kind === 'draw') { setDrag({ ...d, startAt: Math.min(d.from, w), endAt: Math.max(d.from, w), moved: true }); return; }
+    // In Months, drawing a phase or a bar takes whole months.
+    if (d.kind === 'draw') {
+      const lo = Math.min(d.from, w), hi = Math.max(d.from, w);
+      setDrag({ ...d, startAt: scale === 'months' ? monthStart(lo) : lo, endAt: scale === 'months' ? monthEnd(hi) : hi, moved: true });
+      return;
+    }
     if (base && base.start !== null && base.end !== null && (d.kind === 'move' || d.kind === 'start' || d.kind === 'end')) {
       const lim = M.moveLimits(cfg, ds, p.id, base.id);
       let side: 'lo' | 'hi' | null = null;
@@ -637,10 +699,11 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
         if (shift !== want) side = want > shift ? 'lo' : 'hi';
         a = base.start + shift; b = base.end + shift;
       } else if (d.kind === 'start') {
-        a = Math.min(w, base.end);
+        // In Months, a stretched start or end lands on a month's first or last week.
+        a = Math.min(scale === 'months' ? monthStart(w) : w, base.end);
         if (lim.lo !== null && a > lim.lo) { a = lim.lo; side = 'lo'; }
       } else {
-        b = Math.max(w, base.start);
+        b = Math.max(scale === 'months' ? monthEnd(w) : w, base.start);
         if (lim.hi !== null && b < lim.hi) { b = lim.hi; side = 'hi'; }
       }
       const msg = side ? stopText(base, side, lim) : '';
@@ -994,6 +1057,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const showTodayBtn = width > avail + 4;
   const showDelivLine = layerOf(cfg, 'project', 'deliverables') === 'glance' && p.deliverables.length > 0;
   return (
+    <ScaleCtx.Provider value={{ scale: compact ? 'weeks' : scale, todayX: scale === 'days' && !compact ? xDate(ds.today) : null, weeks: ds.weeks, today: ds.today }}>
     <div ref={wrapRef} className={`plangrid ${compact ? 'compact' : ''}`} data-week-end={ds.weeks[ds.current].end} data-first={first} data-colw={colW} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { setDrag(null); setTip(null); }}
       onPointerDownCapture={(e) => {
         // On a touch screen there is no pointing: tapping a row selects it, which shows its controls.
@@ -1015,7 +1079,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
       })()}
       {/* Kept short on purpose: the deliverables line and "Today" when scrolled sideways. With neither there is no band at all.
           Why a drag stopped is said in the bottom message, never here. */}
-      {!readOnly && (showTodayBtn || showDelivLine || mayPlan) && (
+      {!readOnly && (
         <div className="pg-toolbar">
           {/* Track | Edit plan: only for those who may use Edit plan. Coloured while Edit plan is on, so nobody edits by accident. */}
           {mayPlan && (
@@ -1023,6 +1087,13 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
               <button className={`seg ${plan ? '' : 'on'}`} aria-pressed={!plan} title={t('plan_mode_track_tip')} onClick={() => s.setPlanMode('track')}>{t('plan_mode_track')}</button>
               <button className={`seg ${plan ? 'on' : ''}`} aria-pressed={plan} title={t('plan_mode_edit_tip')} onClick={() => s.setPlanMode('plan')}>{t('plan_mode_edit')}</button>
             </span>
+          )}
+          {!compact && (
+            <select className="pg-scale" value={scale} aria-label={t('scale_label')} title={t('scale_tip')} onChange={(e) => setScale(e.target.value as Scale)}>
+              <option value="days">{t('scale_days')}</option>
+              <option value="weeks">{t('scale_weeks')}</option>
+              <option value="months">{t('scale_months')}</option>
+            </select>
           )}
           {showTodayBtn && <button className="btn sm" title={t('today_why')} onClick={() => { const el = scrollRef.current; if (el) el.scrollTo({ left: Math.max(0, x(ds.current) - (el.clientWidth - labelW) / 3), behavior: 'smooth' }); }}>{t('today')}</button>}
           {showDelivLine && <span className="right row wrap" style={{ gap: 12 }}><DeliverablesLine projectId={p.id} /></span>}
@@ -1321,6 +1392,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
             : (drag.micro && ds.micro.get(drag.micro) && drag.endAt !== weekOf(ds.micro.get(drag.micro)!) && refuseWeek(ds.micro.get(drag.micro)!, drag.endAt)) || fill(t('lands_week'), { date: short(ds.weeks[drag.endAt].start) })}
         </div>, portalRoot())}
     </div>
+    </ScaleCtx.Provider>
   );
 }
 
