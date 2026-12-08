@@ -823,7 +823,17 @@ textarea.editinput { min-height: 64px; }
   .pg-headwrap { position: sticky; top: 0; z-index: 8; overflow: hidden; border: 1px solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--surface-2); }
   .pg-headwrap + .pg-scroll { border-top: 0; border-radius: 0 0 8px 8px; overflow-y: hidden; }
   /* Tasks by aplyd: Days / Weeks / Months. */
-  .pg-scale { font: inherit; font-size: 12.5px; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; min-height: 0; height: auto; }
+  .pg-scale { appearance: none; -webkit-appearance: none; box-sizing: border-box; height: 28px; min-height: 0; margin: 0; padding: 0 24px 0 11px !important;
+    font: inherit; font-size: 12.5px; line-height: 26px; font-weight: 500; color: var(--text); vertical-align: middle;
+    border: 1px solid var(--border-strong); border-radius: 8px; background-color: var(--surface); cursor: pointer;
+    /* a small arrow in the same grey as the control's border text, close to the word */
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235a6270' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+    /* the app sets its own select arrow with !important; this one control keeps the tracker's small arrow */
+    background-repeat: no-repeat !important; background-position: right 9px center !important; background-size: 10px 6px !important; }
+  .pg-scale:hover { background-color: var(--surface-2); }
+  .pg-scale:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .pg-toolbar > .pg-mode, .pg-toolbar > .pg-scale, .pg-toolbar > .btn { align-self: center; }
+  .pg-toolbar > .btn { height: 28px; padding: 0 11px; font-size: 12.5px; }
   .pg-days > div { font-size: 10px; padding: 2px 0; }
   .pg-days > div.we, .pg-grid > div.we { background: color-mix(in srgb, var(--text) 4%, transparent); }
   .pg-days > div.wk { border-left-color: var(--border-strong); }
