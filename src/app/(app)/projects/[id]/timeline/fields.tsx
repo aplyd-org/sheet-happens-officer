@@ -95,7 +95,7 @@ function toValue(f: FieldDef, text: string): number | string | undefined {
  * The menu is drawn on top of the whole page (above rows, bars, the sticky week header and panels) and stays inside the
  * visible area: under the button when there is room, above it on the last rows; it closes when the page scrolls.
  */
-export function RowMenu({ items, label }: { items: { label: string; onClick: () => void; disabled?: boolean; title?: string; head?: boolean }[]; label?: string }) {
+export function RowMenu({ items, label }: { items: { key?: string; label: string; onClick: () => void; disabled?: boolean; title?: string; head?: boolean }[]; label?: string }) {
   const { t } = useStore();
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -129,8 +129,8 @@ export function RowMenu({ items, label }: { items: { label: string; onClick: () 
           onPointerDown={(e) => e.stopPropagation()}>
           {items.map((it) => (it.head
             // Tasks by aplyd: a small heading over the choices that follow it.
-            ? <span key={it.label} className="pg-menuhead" role="presentation">{it.label}</span>
-            : <button key={it.label} role="menuitem" disabled={it.disabled} title={it.title} onClick={(e) => { e.stopPropagation(); close(); it.onClick(); }}>{it.label}</button>))}
+            ? <span key={it.key ?? it.label} className="pg-menuhead" role="presentation">{it.label}</span>
+            : <button key={it.key ?? it.label} role="menuitem" disabled={it.disabled} title={it.title} onClick={(e) => { e.stopPropagation(); close(); it.onClick(); }}>{it.label}</button>))}
         </span>, portalRoot())}
     </span>
   );

@@ -1,0 +1,473 @@
+{
+  "_": "Why each difference between the old timeline.css (commit c6f3077e) and the rewrite does not change any element. Read by cascade-check.mjs. Markup = the Timeline .tsx files on disk on 2026-12-12.",
+  "deadClasses": {
+    "compact": "PlanGrid is rendered in one place (Timeline.tsx) and never with compact, so .compact is never set"
+  },
+  "deadSelectors": {
+    ".pg-marker.small": "a diamond is always 'pg-marker low big [done] [many]', never small",
+    ".pg-marker.movable": "a diamond is always 'pg-marker low big [done] [many]', never movable",
+    ".pg-cell.left": "a week figure is 'pg-cell [empty] [coming]', never left",
+    ".pg-grouphead .pg-label.pg-ind1": "the only .pg-grouphead row (the Workstreams heading) has a plain 'pg-label small'",
+    ".pg-grouphead .pg-label.pg-ind2": "the only .pg-grouphead row (the Workstreams heading) has a plain 'pg-label small'",
+    ".toast .btn": "the toast (Timeline.tsx Notice) holds text only",
+    ".seg button": ".seg is only set on the two Track / Edit plan buttons, which hold text only",
+    ".seg button:last-child": ".seg is only set on the two Track / Edit plan buttons, which hold text only",
+    ".seg button.on": ".seg is only set on the two Track / Edit plan buttons, which hold text only",
+    ".pg-phase .pg-name .editable": "a phase's name is plain text now (plan.tsx phase rework), no EditText inside",
+    ".pg-band .pg-phase .menubtn": "phases have no ⋯ button now (plan.tsx phase rework)",
+    ".pg-band .pg-phase:hover .menubtn": "phases have no ⋯ button now (plan.tsx phase rework)",
+    ".pg-band .pg-phase .menubtn:focus-visible": "phases have no ⋯ button now (plan.tsx phase rework)",
+    ".pg-band .pg-phase .menubtn[aria-expanded=true]": "phases have no ⋯ button now (plan.tsx phase rework)",
+    ".pg-band.tsel .pg-phase .menubtn": "phases have no ⋯ button now (plan.tsx phase rework)",
+    ".pg-band .pg-phase .menubtn:hover": "phases have no ⋯ button now (plan.tsx phase rework)"
+  },
+  "renamed": {
+    ".pg-grid > .pg-today": ".pg-today",
+    ".btn.menubtn": ".menubtn"
+  },
+  "changed": {
+    "|.addline.wrong|border-top-color": {
+      "why": "!important removed: beats .addline:focus by order (same weight, later); .select and .fieldbox are lighter",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.addline.wrong|border-right-color": {
+      "why": "as above",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.addline.wrong|border-bottom-color": {
+      "why": "as above",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.addline.wrong|border-left-color": {
+      "why": "as above",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.select.wrong|border-top-color": {
+      "why": "!important removed: .select.wrong (0,2,0) outranks .select; nothing else sets border-color on these selects",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.select.wrong|border-right-color": {
+      "why": "as above",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.select.wrong|border-bottom-color": {
+      "why": "as above",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.select.wrong|border-left-color": {
+      "why": "as above",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.fieldbox.wrong|border-top-color": {
+      "why": "!important removed: .fieldbox.wrong (0,2,0) outranks .fieldbox; nothing else sets border-color on these boxes",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.fieldbox.wrong|border-right-color": {
+      "why": "as above",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.fieldbox.wrong|border-bottom-color": {
+      "why": "as above",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.fieldbox.wrong|border-left-color": {
+      "why": "as above",
+      "now": "rgb(217, 119, 6)"
+    },
+    "|.pg-scroll|overflow-y": {
+      "why": ".plangrid .pg-scroll and .pg-headwrap + .pg-scroll folded in: the one .pg-scroll is inside .plangrid, right after .pg-headwrap (plan.tsx)",
+      "now": "hidden"
+    },
+    "|.pg-scroll|overscroll-behavior-x": {
+      "why": "as above",
+      "now": "contain"
+    },
+    "|.pg-scroll|overscroll-behavior-y": {
+      "why": "as above",
+      "now": "contain"
+    },
+    "|.pg-scroll|border-top-color": {
+      "why": "as above",
+      "now": "currentcolor"
+    },
+    "|.pg-scroll|border-top-style": {
+      "why": "as above",
+      "now": "none"
+    },
+    "|.pg-scroll|border-top-width": {
+      "why": "as above",
+      "now": "0px"
+    },
+    "|.pg-scroll|border-top-left-radius": {
+      "why": "as above",
+      "now": "0px"
+    },
+    "|.pg-scroll|border-top-right-radius": {
+      "why": "as above",
+      "now": "0px"
+    },
+    "|.pg-grid > .pg-today|border-top-width": {
+      "why": "now .pg-grid > .pg-today (0,2,0) which outranks .pg-grid > div (0,1,1), so border:none wins without !important; .pg-today is only drawn inside .pg-grid (GridLines)",
+      "now": "medium"
+    },
+    "|.pg-grid > .pg-today|border-right-width": {
+      "why": "as above",
+      "now": "medium"
+    },
+    "|.pg-grid > .pg-today|border-bottom-width": {
+      "why": "as above",
+      "now": "medium"
+    },
+    "|.pg-grid > .pg-today|border-left-width": {
+      "why": "as above",
+      "now": "medium"
+    },
+    "|.pg-grid > .pg-today|border-top-style": {
+      "why": "as above",
+      "now": "none"
+    },
+    "|.pg-grid > .pg-today|border-right-style": {
+      "why": "as above",
+      "now": "none"
+    },
+    "|.pg-grid > .pg-today|border-bottom-style": {
+      "why": "as above",
+      "now": "none"
+    },
+    "|.pg-grid > .pg-today|border-left-style": {
+      "why": "as above",
+      "now": "none"
+    },
+    "|.pg-grid > .pg-today|border-top-color": {
+      "why": "as above",
+      "now": "currentcolor"
+    },
+    "|.pg-grid > .pg-today|border-right-color": {
+      "why": "as above",
+      "now": "currentcolor"
+    },
+    "|.pg-grid > .pg-today|border-bottom-color": {
+      "why": "as above",
+      "now": "currentcolor"
+    },
+    "|.pg-grid > .pg-today|border-left-color": {
+      "why": "as above",
+      "now": "currentcolor"
+    },
+    "|.pg-grid > .pg-today|border-image-source": {
+      "why": "as above",
+      "now": "none"
+    },
+    "|.pg-grid > .pg-today|border-image-slice": {
+      "why": "as above",
+      "now": "100%"
+    },
+    "|.pg-grid > .pg-today|border-image-width": {
+      "why": "as above",
+      "now": "1"
+    },
+    "|.pg-grid > .pg-today|border-image-outset": {
+      "why": "as above",
+      "now": "0"
+    },
+    "|.pg-grid > .pg-today|border-image-repeat": {
+      "why": "as above",
+      "now": "stretch"
+    },
+    "|.pg-label|z-index": {
+      "why": "was 2, then .pg-row > .pg-label set 7 on every label: every .pg-label is a direct child of a .pg-row (plan.tsx)",
+      "now": "7"
+    },
+    "|.pg-grouphead|min-height": {
+      "why": "!important removed: the only competitor is .pg-row (same weight, earlier); no inline min-height on that row",
+      "now": "24px"
+    },
+    "|.pg-grouphead .pg-label|background-image": {
+      "why": ".pg-colhead .pg-label folded in: the Workstreams heading row is 'pg-row pg-grouphead pg-colhead', the only row with either class",
+      "now": "{background: var(--surface-2)}"
+    },
+    "|.pg-grouphead .pg-label|background-position-x": {
+      "why": "as above",
+      "now": "{background: var(--surface-2)}"
+    },
+    "|.pg-grouphead .pg-label|background-position-y": {
+      "why": "as above",
+      "now": "{background: var(--surface-2)}"
+    },
+    "|.pg-grouphead .pg-label|background-size": {
+      "why": "as above",
+      "now": "{background: var(--surface-2)}"
+    },
+    "|.pg-grouphead .pg-label|background-repeat": {
+      "why": "as above",
+      "now": "{background: var(--surface-2)}"
+    },
+    "|.pg-grouphead .pg-label|background-attachment": {
+      "why": "as above",
+      "now": "{background: var(--surface-2)}"
+    },
+    "|.pg-grouphead .pg-label|background-origin": {
+      "why": "as above",
+      "now": "{background: var(--surface-2)}"
+    },
+    "|.pg-grouphead .pg-label|background-clip": {
+      "why": "as above",
+      "now": "{background: var(--surface-2)}"
+    },
+    "|.pg-grouphead .pg-label|background-color": {
+      "why": "as above",
+      "now": "{background: var(--surface-2)}"
+    },
+    "|.pg-fold|min-height": {
+      "why": "!important removed: the only competitor is .pg-row (same weight, earlier); no inline min-height on that row",
+      "now": "28px"
+    },
+    "|.pg-ind1|padding-left": {
+      "why": "!important removed: the only competitor is .pg-label padding (same weight, earlier); no inline padding",
+      "now": "26px"
+    },
+    "|.pg-ind2|padding-left": {
+      "why": "as above",
+      "now": "46px"
+    },
+    "|.pg-marker|top": {
+      "why": ".pg-marker.big folded in (and .pg-marker.low dropped): every diamond is 'pg-marker low big', so big's top/size/margin always won",
+      "now": "44px"
+    },
+    "|.pg-marker|width": {
+      "why": "as above",
+      "now": "16px"
+    },
+    "|.pg-marker|height": {
+      "why": "as above",
+      "now": "16px"
+    },
+    "|.pg-marker|margin-top": {
+      "why": "as above",
+      "now": "-8px"
+    },
+    "|.pg-marker|margin-left": {
+      "why": "as above",
+      "now": "-8px"
+    },
+    "|.pg-marker.many|width": {
+      "why": ".pg-marker.big.many folded in: every many diamond is also big; cursor:pointer dropped (same as .pg-marker)",
+      "now": "18px"
+    },
+    "|.pg-marker.many|height": {
+      "why": "as above",
+      "now": "18px"
+    },
+    "|.pg-marker.many|margin-top": {
+      "why": "as above",
+      "now": "-9px"
+    },
+    "|.pg-marker.many|margin-right": {
+      "why": "as above",
+      "now": "0px"
+    },
+    "|.pg-marker.many|margin-bottom": {
+      "why": "as above",
+      "now": "0px"
+    },
+    "|.pg-marker.many|margin-left": {
+      "why": "as above",
+      "now": "-9px"
+    },
+    "|.pg-dlabel .proofdrop > *|min-height": {
+      "why": "!important removed: (0,5,0) after compiling already beats .btn's min-height in this file and the app's .btn min-height 44px (0,2,0); no inline min-height on these children",
+      "now": "0px"
+    },
+    "|.pg-mode .seg|display": {
+      "why": ".seg's display, radius and overflow folded in: .seg is only set inside .pg-mode; its border was always overridden by border:0 here",
+      "now": "inline-flex"
+    },
+    "|.pg-mode .seg|overflow-x": {
+      "why": "as above",
+      "now": "hidden"
+    },
+    "|.pg-mode .seg|overflow-y": {
+      "why": "as above",
+      "now": "hidden"
+    },
+    "|.pg-mode .seg|border-top-left-radius": {
+      "why": "as above",
+      "now": "8px"
+    },
+    "|.pg-mode .seg|border-top-right-radius": {
+      "why": "as above",
+      "now": "8px"
+    },
+    "|.pg-mode .seg|border-bottom-right-radius": {
+      "why": "as above",
+      "now": "8px"
+    },
+    "|.pg-mode .seg|border-bottom-left-radius": {
+      "why": "as above",
+      "now": "8px"
+    },
+    "|.k-bar|border-top-color": {
+      "why": "border: 1.5px solid var(--accent) followed by border-color: var(--c, var(--accent)) written as one border declaration with the same result",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-top-style": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-top-width": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-right-color": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-right-style": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-right-width": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-bottom-color": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-bottom-style": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-bottom-width": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-left-color": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-left-style": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-left-width": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-image-source": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-image-slice": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-image-width": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-image-outset": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.k-bar|border-image-repeat": {
+      "why": "as above",
+      "now": "{border: 1.5px solid var(--c, var(--accent))}"
+    },
+    "|.btn.menubtn|padding-top": {
+      "why": "now .btn.menubtn, which outranks .btn.sm for padding without !important; every ⋯ button is 'btn sm ghost menubtn' (RowMenu); it stays before the reveal rules that set opacity 1",
+      "now": "0px"
+    },
+    "|.btn.menubtn|padding-right": {
+      "why": "as above",
+      "now": "6px"
+    },
+    "|.btn.menubtn|padding-bottom": {
+      "why": "as above",
+      "now": "0px"
+    },
+    "|.btn.menubtn|padding-left": {
+      "why": "as above",
+      "now": "6px"
+    },
+    "|.pg-menu|position": {
+      "why": ".pg-menu.floating folded in: every .pg-menu is 'pg-menu floating' (RowMenu); right:0 then right:auto is just auto; top always comes from the inline style",
+      "now": "fixed"
+    },
+    "|.pg-menu|z-index": {
+      "why": "as above",
+      "now": "80"
+    },
+    "|.pg-menu|max-height": {
+      "why": "as above",
+      "now": "calc(-16px + 100vh)"
+    },
+    "|.pg-menu|overflow-x": {
+      "why": "as above",
+      "now": "auto"
+    },
+    "|.pg-menu|overflow-y": {
+      "why": "as above",
+      "now": "auto"
+    },
+    "|.toast|left": {
+      "why": ".toast.plain folded in: the only toast is 'toast plain' (Timeline.tsx Notice)",
+      "now": "50%"
+    },
+    "|.toast|bottom": {
+      "why": "as above",
+      "now": "24px"
+    },
+    "|.toast|transform": {
+      "why": "as above",
+      "now": "translateX(-50%)"
+    },
+    "|.toast|z-index": {
+      "why": "as above",
+      "now": "60"
+    }
+  },
+  "dropped": {
+    "|.seg|*": "reset background always overridden by .pg-mode .seg (every .seg is inside .pg-mode); display, radius and overflow moved to .pg-mode .seg; border always overridden by border:0",
+    "|.pg-row .pg-track|*": "same position:relative as .pg-track",
+    "|.pg-colhead|*": "always overridden: the row is also .pg-grouphead, whose later rules set min-height and background",
+    "|.pg-colhead .pg-label|*": "folded into .pg-grouphead .pg-label (same element)",
+    "|.pg-marker.low|*": "top always overridden by .pg-marker.big (same weight, later); every diamond has both",
+    "|.pg-marker.big|*": "folded into .pg-marker (every diamond is big)",
+    "|.pg-marker.big.many|*": "folded into .pg-marker.many (every diamond is big)",
+    "|.plangrid:not(.compact) .pg-row:not(.pf) .pg-bar:not(.thin):not(.planned):not(.ghost):not(.mini)|*": "top: 9px, the same as .pg-bar; nothing else sets top on those bars",
+    "|.wrong|*": ".wrong is only set on .addline, .select and .fieldbox, which have their own .x.wrong rule with the same values",
+    "|.delivline|*": "text-align:left, the same as .linkbtn; the button is always 'linkbtn small delivline'",
+    "|.pg-row > .pg-label|*": "folded into .pg-label (every label is a row's direct child)",
+    "|.pg-grouphead > .pg-label|*": "folded into .pg-label (every label is a row's direct child)",
+    "|.delivrow .editable.dname|*": "same values as .delivrow .dname, which matches the same element; nothing in between sets them",
+    "|.plangrid .pg-scroll|*": "folded into .pg-scroll",
+    "|.pg-headwrap + .pg-scroll|*": "folded into .pg-scroll",
+    "|.pg-outcome.quiet|*": "same background/padding/pointer-events as .pg-outcome; nothing else sets them on the answer area",
+    "|.pg-mrow:hover .pg-outcome.quiet|*": "background surface was overridden later by transparent in the same file; the rest equals .pg-outcome",
+    "|.pg-mrow:focus-within .pg-outcome.quiet|*": "as above",
+    "|.pg-mrow.sel .pg-outcome.quiet|*": "as above",
+    "|.pg-mrow.tsel .pg-outcome.quiet|*": "as above",
+    "|.pg-menu.floating|*": "folded into .pg-menu",
+    "|.toast.plain|*": "folded into .toast",
+    "|.pg-days > div.now|*": "same values as .pg-weeks > div.now; the days row is 'pg-weeks pg-days'",
+    "|.pg-marker.many|cursor": "same cursor:pointer as .pg-marker",
+    "|.dateedit|font-size": "same as .linkbtn's font: inherit (the date is always 'linkbtn dateedit')",
+    "|.dateedit|color": "same as .linkbtn's color: inherit",
+    "|.pg-scale|box-sizing": "same as the reset's box-sizing for every element in the tab",
+    "|.pg-menu|right": "right: 0 then right: auto in .pg-menu.floating: auto is the default",
+    "|.pg-menu|top": "top always comes from the menu's inline style (RowMenu)",
+    "|.pg-phase.picking|*": "class no longer set (plan.tsx phase rework)",
+    "|.pg-phase .pg-phmenu|*": "class no longer set (plan.tsx phase rework)"
+  },
+  "order": {
+    ".pg-toolbar > .btn || .delivrow .dname || *": "a toolbar button is never a deliverable name in a panel row",
+    ".delivrow .dname || .pg-toolbar > .btn || *": "a toolbar button is never a deliverable name in a panel row",
+    ".pg-dlabel .proofdrop > * || .pg-outcome .taps || *": "the children of a chart label's link box are the link field and the 📎 button, never answer pills",
+    ".pg-dlabel .proofdrop > * || .pg-outcome .tap || *": "as above",
+    ".pg-dlabel .proofdrop .btn || .delivline2 .proofdrop .btn || *": "a chart label is on the chart, .delivline2 only in the side panel",
+    ".pg-open > .pg-label || .pg-ghostrow .pg-label || *": "a row is either an open workstream row or an empty placeholder row, never both",
+    ".pg-dlabel .proofdrop > * || .btn.menubtn || *": "a row's ⋯ button is never inside a chart label's link box",
+    ".pg-toolbar > .btn || .btn.menubtn || *": "a row's ⋯ button sits in span.pg-menuwrap, never directly in the toolbar"
+  }
+}

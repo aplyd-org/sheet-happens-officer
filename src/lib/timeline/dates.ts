@@ -9,6 +9,13 @@ export function parse(iso: string): Date {
   return new Date(y, m - 1, d);
 }
 
+/** Is this a real day written YYYY-MM-DD (so 2027-02-30 is not)? Every date a change brings in is checked with it. */
+export function isDay(v: unknown): v is string {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
 export function todayISO(): string {
   return fmt(new Date());
 }

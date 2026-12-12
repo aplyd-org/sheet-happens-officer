@@ -236,7 +236,7 @@ export type Config = {
     };
     review: { sections: ReviewSectionDef[]; defaultLayout: 'portfolio' | 'reason' };
     project: { columns: ColumnDef[]; trendWeeks: number };
-    timeline: { weeksBack: number; weeksAhead: number; defaultFilter: 'slipping' | 'due_soon' | 'all'; tallRowsUpTo: number; doubleClickMs: number; minRows: number; minColWidth: number; newPhaseWeeks: number };
+    timeline: { weeksBack: number; weeksAhead: number; defaultFilter: 'slipping' | 'due_soon' | 'all'; tallRowsUpTo: number; doubleClickMs: number; minRows: number; minColWidth: number; newPhaseWeeks: number; nameMax: number };
     utilization: { weeksBack: number; weeksAhead: number; defaultFilter: 'flagged' | 'all' };
     /** View as: how many names a role lists before you type; typing finds anyone in the directory */
     viewAs?: { listMax: number };

@@ -12,7 +12,7 @@ import { reindex } from "@/lib/timeline/calendar";
 import type { Micro, Task } from "@/lib/timeline/model";
 import { M, portalRoot, usePersist, useStore } from "./store";
 import { RowMenu } from "./fields";
-import { slipColor } from "./panels";
+import { addBefore, addedLabel, slipColor } from "./panels";
 import { bandColor } from "./ui";
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
@@ -105,7 +105,8 @@ export function NotInPlan({ projectId }: { projectId: string }) {
   const place = (k: Task, m: Micro) => s.edit(p.id, fill(t("put_under_msg"), { name: k.title, to: m.title }), (dd) => M.placeTask(cfg, dd, k.id, m.id));
   const placeNew = (k: Task, ws: string, week: number) => {
     const before = new Set(micros.map((m) => m.id));
-    s.edit(p.id, fill(t("drop_new_msg"), { name: k.title, week: short(ds.weeks[week].start) }), (dd) => {
+    const was = addBefore(s, p.id, ws);
+    s.edit(p.id, () => addedLabel(s, was, [k.title], fill(t("drop_new_msg"), { name: k.title, week: short(ds.weeks[week].start) })), (dd) => {
       M.addMicroInCell(cfg, dd, p.id, ws, week, k.title, s.person(k.ownerId), {});
       reindex(dd);
       const made = dd.projects[0].deliverables.flatMap((d) => d.micros).find((m) => !before.has(m.id) && m.activityId === ws);

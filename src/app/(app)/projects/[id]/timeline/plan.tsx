@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { HealthKey, LevelDef } from '@/lib/timeline/types';
-import { carryCount, category, deliverableProgress, fill, microWeeksLate, weekOver, withFacts, planView, weekOf, type ActivityRoll } from '@/lib/timeline/analysis';
+import { carryCount, category, deliverableProgress, fill, microWeeksLate, weekOver, planView, weekOf, type ActivityRoll } from '@/lib/timeline/analysis';
 import { WEEKDAYS, addDays, dayOfWeek, diffDays, lastWorkingDay, parse, range, short, workingDays } from '@/lib/timeline/dates';
 import { fieldUsed } from '@/lib/timeline/fields';
 import type { Micro, PlanItem, Project } from '@/lib/timeline/model';
@@ -12,7 +12,7 @@ import { M, portalRoot } from './store';
 import type { MoveLimits } from '@/lib/timeline/mutate';
 import { load, save, usePersist, useStore } from './store';
 import { AddLine, EditText } from './edit';
-import { ItemLink, OutcomeButtons, barBefore, itemSpec, microMoveLabel, slipColor } from './panels';
+import { ItemLink, OutcomeButtons, addedLabel, addBefore, barBefore, itemSpec, listWords, microMoveLabel, slipColor } from './panels';
 import { bandColor, cssVar } from './ui';
 import { DateEdit, DeliverableAdder, DeliverableLinks, DeliverablesLine, DeliverablesList, MarkDelivered, delivFlags, delivState } from './deliverables';
 import { HoursButton, HoursNum, RowMenu, hoursSpec, RequiredAddBoxes, RequiredNote, TaskAddLine, TaskTickRow, missingRequired } from './fields';
@@ -287,6 +287,9 @@ function levelTip(s: S, l: LevelDef) {
 }
 
 /** The key: the names in order, each in its real shape and colour, then the marks. */
+/** THE figure a week shows on a workstream's bar: done of planned ("2/3", "0/1" for a week to come); none when empty. The Key uses it too. */
+export const weekFigure = (done: number, planned: number) => (planned ? `${done}/${planned}` : '');
+
 export function PlanKey() {
   const s = useStore();
   const { t, cfg } = s;
@@ -323,8 +326,8 @@ export function PlanKey() {
       <span><span className="k-dia done" /> {t('key_delivered')}</span>
       <span><span className="k-planned" /> {t('key_planned_outline')}</span>
       <span><span className="k-moved">↔</span> {t('key_moved_deliv')}</span>
-      <span><span className="k-week" style={{ color: green }}>2/3</span> {t('key_week')}</span>
-      <span><span className="k-week coming">4</span> {t('key_week_next')}</span>
+      <span><span className="k-week" style={{ color: green }}>{weekFigure(2, 3)}</span> {t('key_week')}</span>
+      <span><span className="k-week coming">{weekFigure(0, 1)}</span> {t('key_week_next')}</span>
       <span><span className="k-was">↷</span> {t('first_promised')}</span>
       <span><span className="k-dot" /> {t('key_task_due')}</span>
       <span className="k-head">{t('key_statuses')}</span>
@@ -370,7 +373,10 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   // The phase whose colours are open.
   const [picker, setPicker] = useState<string | null>(null);
   // Tasks by aplyd: a phase whose name is cut short shows it in full above the phase while pointed at.
-  const [phaseTipAt, setPhaseTipAt] = useState<{ id: string; left: number; right: number; top: number } | null>(null);
+  const [phaseTipAt, setPhaseTipAt] = useState<{ id: string; left: number; right: number; top: number; bottom: number } | null>(null);
+  // The selected phase (only its workstreams show; its actions open above the chart), and its name being changed.
+  const [phaseSel, setPhaseSel] = useState<string | null>(null);
+  const [phaseRename, setPhaseRename] = useState(false);
   const closePicker = useCallback(() => setPicker(null), []);
   // Where the pointer is while a box or a task's mark is dragged: the landing week or day shows beside it.
   const [tip, setTip] = useState<{ x: number; y: number } | null>(null);
@@ -397,7 +403,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // On the timeline: facts only (late once its planned end has passed, nothing pushed or forecast). Elsewhere: forecasts.
   const inTimeline = useInTimeline();
-  const roll = useMemo(() => (p ? withFacts(inTimeline, () => planView(cfg, ds, p, s.publishedProject(p.id), ds.current)) : null), [cfg, ds, p, an, s.lastEdit, inTimeline]); // eslint-disable-line react-hooks/exhaustive-deps
+  const roll = useMemo(() => (p ? planView(cfg, ds, p, s.publishedProject(p.id), ds.current) : null), [cfg, ds, p, an, s.lastEdit, inTimeline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // eslint-disable-next-line react-hooks/rules-of-hooks
   useEffect(() => { if (hl) setTimeout(() => wrapRef.current?.querySelector('.pg-hl')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); }, [hl]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -412,8 +418,11 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const taskLv = cfg.levels.find((l) => l.shape === 'checklist') ?? s.level('task');
   const onePeriod = !!microLv.onePeriod;
   const items = p.plan.items;
+  const selPhase = phaseSel ? items.find((i) => i.id === phaseSel) ?? null : null;
   const barCount = items.filter((i) => bars.some((b) => b.key === i.level)).length;
-  const weeksUsed = items.flatMap((x) => [x.start, x.end]).filter((x): x is number => x !== null);
+  // Every week something sits in: bars and phases, micro achievements and deliverables (nothing is drawn off the chart).
+  const weeksUsed = [...items.flatMap((x) => [x.start, x.end]), ...p.deliverables.flatMap((d) => [M.deliverableWeek(ds, d), ...d.micros.map((m) => weekOf(m))])]
+    .filter((x): x is number => x !== null && x >= 0);
   // The first column stays put as the plan fills in: project start or this week, whichever is earlier.
   let first = Math.max(0, Math.min(p.startWeek, ds.current, ...weeksUsed) - 1);
   let last = Math.min(ds.weeks.length - 1, Math.max(p.endWeek, ds.current + 2, ...weeksUsed) + 3);
@@ -440,20 +449,14 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const xDate = (iso: string) => ((diffDays(iso, ds.weeks[first].start) + 0.5) / 7) * colW;
   // In Days a diamond sits at the end of its own day.
   const xMarker = (iso: string) => (scale === 'days' ? ((diffDays(iso, ds.weeks[first].start) + 1) / 7) * colW - 1 : x(weekOfDate(iso) + 1) - 1);
-  // A deliverable's label sits to the right of its diamond; where the timeline ends first, it sits to the left instead.
-  const dlabelPos = (left: number, text: string): React.CSSProperties => {
-    const need = Math.ceil(text.length * 6.6) + 30;
-    if (width - left - 14 >= need) return { left: left + 12 };
-    if (left - 14 >= need) return { right: width - left + 12 };
-    return { left: left + 12, maxWidth: Math.max(80, width - left - 16) };
-  };
   /**
    * Labels on one row never print over each other: each goes to the right of its diamond if it fits before the next
    * diamond, else to the left if it fits after the previous label; otherwise neighbours become one group with one
    * diamond, their number and one label.
    */
   const clusterDels = (list: typeof p.deliverables) => {
-    const placed = list.map((d) => ({ d, left: drag?.marker === d.id && drag.moved ? x(drag.endAt + 1) - 1 : xMarker(d.baseline), st: delivState(s, d) })).sort((a, b) => a.left - b.left);
+    // A delivered one sits where it was delivered (M.deliverableDay: the same day the bar is held to cover).
+    const placed = list.map((d) => ({ d, left: drag?.marker === d.id && drag.moved ? x(drag.endAt + 1) - 1 : xMarker(M.deliverableDay(d)), st: delivState(s, d) })).sort((a, b) => a.left - b.left);
     // The width a label really takes: name, date, lateness, "+n more", link mark, rename mark and padding.
     const need = (it: (typeof placed)[number], extra = 0) => {
       const late = !it.st.delivered && it.st.late ? ` · ${fill(t('deliv_late', it.st.late), { n: it.st.late })}` : '';
@@ -491,7 +494,8 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const openCluster = (ids: string[], date: string, wsName: string) => s.openDrill({ title: fill(t('deliv_cluster_title'), { date: short(date), name: wsName }), body: <DeliverablesList projectId={p.id} ids={ids} /> });
   const rowDelsOf = (wsId: string) => p.deliverables.filter((d) => d.activityId === wsId).sort((a, b) => a.baseline.localeCompare(b.baseline));
   // A week's last working day (from settings).
-  const fridayOf = (w: number) => lastWorkingDay(ds.weeks[Math.min(Math.max(0, w), ds.weeks.length - 1)].start);
+  /** A week's last working day (the engine's one rule, so a date on screen is the date that is saved). */
+  const fridayOf = (w: number) => M.endOfWeek(ds, w);
   const notPast = (iso: string) => (iso < ds.today ? ds.today : iso);
   /** Start adding a deliverable: from a clicked week, that week's end; never a date already past. */
   const placeAt = (activityId: string, w: number) => setPlacing({ activityId, date: notPast(fridayOf(w)), week: w });
@@ -507,6 +511,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const canOpen = !compact;
   const kept = (k: HealthKey) => bandColor(k, cfg);
   const mcat = (m: Micro) => category(cfg, 'commitment', m.status);
+  const tcat = (tk: { status: string }) => category(cfg, 'task', tk.status);
   /** Folded under "Earlier weeks": finished work (done or dropped) whose week is over. Open late work never is. */
   const inEarlier = (m: Micro) => weekOf(m) < ds.current && (mcat(m) === 'done' || mcat(m) === 'dropped');
   const mcolor = (m: Micro) => cfg.statuses.commitment.find((x2) => x2.key === m.status)?.color ?? 'var(--border-strong)';
@@ -543,26 +548,30 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
     trackRef.current = (e.currentTarget as HTMLElement).closest('.pg-track') as HTMLDivElement;
     setDrag({ ...d, moved: false });
   };
-  /** A phase drawn by dragging across the band: it takes the next colour by itself. */
-  const addDrawnPhase = (dd: typeof ds, level: string, name: string, a: number, b: number) => {
-    const pp = dd.project.get(p.id) ?? dd.projects.find((x) => x.id === p.id);
-    const color = pp ? M.nextPhaseColor(cfg, pp, level) : undefined;
-    const id = M.addPlanItem(dd, p.id, level, name, a, b);
-    if (id && color) M.setPhaseColor(dd, p.id, id, color);
-  };
-  /** Typed phases: each straight after the last phase, the length from settings (the first one starts this week). */
-  const addPhases = (level: string, names: string[]) => {
-    const len = Math.max(1, cfg.views.timeline.newPhaseWeeks ?? 4);
-    s.edit(p.id, `${t('added')}: ${names.join(', ')}`, (dd) => {
-      for (const nm of names) {
-        const pp = dd.project.get(p.id) ?? dd.projects.find((x) => x.id === p.id);
-        const ends = (pp?.plan.items ?? []).filter((i) => i.level === level && i.end !== null).map((i) => i.end!);
-        const a = Math.min(ends.length ? Math.max(...ends) + 1 : ds.current, ds.weeks.length - 1);
-        const color = pp ? M.nextPhaseColor(cfg, pp, level) : undefined;
-        const id = M.addPlanItem(dd, p.id, level, nm, a, Math.min(a + len - 1, ds.weeks.length - 1));
-        if (id && color) M.setPhaseColor(dd, p.id, id, color);
+  /** "Added: A, B and 3 more": the words for anything added, one name or many. */
+  const addedMsg = (names: string[]) => fill(t('added_msg'), { names: listWords(t, names) });
+  /**
+   * Typed (or pasted) phases. With dates in the next columns they take those dates; otherwise each follows the last phase,
+   * never before this week, as long as settings say.
+   */
+  const addPhases = (level: string, rws: string[][]) => {
+    const len = Math.max(1, cfg.views.timeline.newPhaseWeeks);
+    s.edit(p.id, addedMsg(rws.map((r) => r[0])), (dd) => {
+      for (const r of rws) {
+        const typed = M.typedWeeks(ds, r[1], r[2]);
+        const pp = dd.project.get(p.id)!;
+        const ends = pp.plan.items.filter((i) => i.level === level && i.end !== null).map((i) => i.end!);
+        const a = typed.a ?? Math.max(ds.current, ends.length ? Math.max(...ends) + 1 : ds.current);
+        M.addPlanItem(cfg, dd, p.id, level, r[0], a, typed.b ?? a + len - 1);
       }
     });
+  };
+  /** A phase drawn by dragging across the band, once named (saved once, however the name box closes). */
+  const saveDrawnPhase = (name: string) => {
+    const nm = naming;
+    setNaming(null);
+    if (!nm || !name.trim()) return;
+    s.edit(p.id, addedMsg([name.trim()]), (dd) => { M.addPlanItem(cfg, dd, p.id, nm.level, name, nm.start, nm.end); });
   };
   /** A workstream's micro achievements in their saved order once someone re-orders them; until then by week, then name. */
   const sortRow = (list: Micro[]) => (list.some((x) => x.order !== undefined)
@@ -579,23 +588,16 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   /** Can this person change this task (team members: their own)? */
   const mayTask = (k: { ownerId: string }) => !s.role.readOnly && (editable || (s.role.scope === 'my_tasks' && k.ownerId === s.viewer.id));
   /** A box dragged outside its workstream's bar stretches the bar (default), or stops at its edge (settings: lockRules.outsideBar). */
-  const stopAtBar = (cfg.lockRules?.outsideBar ?? 'stretch') === 'refuse';
-  /** Why a micro achievement cannot go to a week, or '' when it can (this week onward; inside its bar only when set to stop there). */
+  /** Why a micro achievement cannot go to week w ('' = it can), from the engine's one rule (M.microWeeks). */
   const refuseWeek = (m: Micro, w: number) => {
+    const r = M.microWeeks(cfg, ds, m);
     if (w < ds.current) return fill(t('stop_past_week'), { name: m.title });
-    const ws2 = items.find((i) => i.id === m.activityId);
-    if (stopAtBar && ws2 && ws2.start !== null && ws2.end !== null) {
-      if (w > ws2.end) return fill(t('stop_after_bar'), { name: m.title, ws: ws2.name, date: short(fridayOf(ws2.end)) });
-      if (w < ws2.start) return fill(t('stop_before_bar'), { name: m.title, ws: ws2.name, date: short(ds.weeks[ws2.start].start) });
-    }
+    if (r.bar && w > r.hi) return fill(t('stop_after_bar'), { name: m.title, ws: r.bar.name, date: short(fridayOf(r.bar.end!)) });
+    if (r.bar && w < r.lo) return fill(t('stop_before_bar'), { name: m.title, ws: r.bar.name, date: short(ds.weeks[r.bar.start!].start) });
     return '';
   };
-  /** While dragging, a box only goes where it can stay: from this week (or its bar's start) to the calendar's end (or its bar's end). */
-  const microRange = (m: Micro) => {
-    const ws2 = items.find((i) => i.id === m.activityId);
-    const bar = stopAtBar && ws2 && ws2.start !== null && ws2.end !== null ? ws2 : null;
-    return { lo: Math.max(ds.current, bar ? bar.start! : 0), hi: Math.min(ds.weeks.length - 1, bar ? bar.end! : ds.weeks.length - 1) };
-  };
+  /** While dragging, a box only goes where it can stay (M.microWeeks). */
+  const microRange = (m: Micro) => { const r = M.microWeeks(cfg, ds, m); return { lo: r.lo, hi: r.hi }; };
   /** A stop's reason, said once in the bottom message (without Undo) when it first happens during a drag. */
   const sayHeld = (d: Drag, held: string) => { if (held && held !== d.held) s.notice(held); return held; };
   /** A delay in weeks, coloured by the same lateness record: amber from the first week, red over its red limit in weeks. */
@@ -714,7 +716,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   /** The words after a move: what moved and by how much; once its dates are fixed, against the plan. */
   const barMoveMsg = (it: PlanItem, kind: Drag['kind'], a: number, b: number) => {
     if (it.start === null || it.end === null) return it.name;
-    const fixed = M.itemFixed(cfg, ds, p, it) && !plan;
+    const fixed = M.itemFixed(cfg, ds, it) && !plan;
     const ps = fixed ? it.plannedStart ?? it.start : it.start;
     const pe = fixed ? it.plannedEnd ?? it.end : it.end;
     const n = kind === 'start' ? a - ps : kind === 'end' ? b - pe : a - ps;
@@ -803,8 +805,8 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
       return;
     }
     if (!d.moved) {
-      // A click (not a drag) on a phase opens its colours, for whoever may change the plan.
-      if (d.kind === 'move' && d.itemId && canMove && bands.some((l) => l.key === items.find((i) => i.id === d.itemId)?.level)) setPicker(picker === d.itemId ? null : d.itemId);
+      // A click (not a drag) on a phase selects it: only its workstreams show, and its actions open above the chart.
+      if (d.kind === 'move' && d.itemId && bands.some((l) => l.key === items.find((i) => i.id === d.itemId)?.level)) togglePhase(d.itemId);
       return;
     }
     if (d.kind === 'draw' && d.level) setNaming({ level: d.level, start: d.startAt, end: d.endAt });
@@ -824,33 +826,43 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
     }
   };
   const live = (it: PlanItem) => (drag && drag.itemId === it.id && drag.moved ? { start: drag.startAt, end: drag.endAt } : { start: it.start, end: it.end });
+  /** Pick which phase a workstream is in, where phases overlap at its start ('' = open the choice again). */
+  const pickPhase = (it: PlanItem, ph: PlanItem | null) => s.edit(p.id, ph ? fill(t('ws_phase_msg'), { name: it.name, phase: ph.name }) : fill(t('ws_phase_auto_msg'), { name: it.name }),
+    (dd) => M.setItemPhase(cfg, dd, p.id, it.id, ph?.id ?? ''));
   /**
-   * Tasks by aplyd: the rest of a workstream's ⋯ menu. Move up / Move down among the workstreams; which phase it counts
-   * toward (its colour dot shows the worst of its workstreams); Remove, refused with the reason while work on it is
-   * promised, done or delivered. Removing takes its drafts and undelivered deliverables with it; their tasks go back
-   * to Not in the plan yet. Undo brings it all back.
+   * Tasks by aplyd: the rest of a workstream's ⋯ menu. Move up / Move down among the workstreams; which phase it is in,
+   * only where phases overlap at its start (elsewhere its dates say it); Remove, refused with the reason (M.removeBlock).
+   * Removing takes its drafts and undelivered deliverables with it; their open tasks go back to Not in the plan yet.
+   * Undo brings it all back.
    */
   const wsMenu = (it: PlanItem, rows: PlanItem[]) => {
     const i = rows.findIndex((x) => x.id === it.id);
-    const phases = items.filter((x) => bands.some((l) => l.key === x.level));
-    const out: { label: string; onClick: () => void; title?: string; head?: boolean }[] = [];
-    if (i > 0) out.push({ label: `↑ ${t('move_up')}`, onClick: () => s.edit(p.id, fill(t('ws_moved_up_msg'), { name: it.name }), (dd) => M.movePlanItem(dd, p.id, it.id, -1)) });
-    if (i >= 0 && i < rows.length - 1) out.push({ label: `↓ ${t('move_down')}`, onClick: () => s.edit(p.id, fill(t('ws_moved_down_msg'), { name: it.name }), (dd) => M.movePlanItem(dd, p.id, it.id, 1)) });
-    if (phases.length) {
-      out.push({ label: t('ws_phase_head'), onClick: () => {}, head: true });
-      for (const ph of phases) out.push({ label: `${it.parentId === ph.id ? '✓' : '\u2003'} ${ph.name}`, onClick: () => { if (it.parentId !== ph.id) s.edit(p.id, fill(t('ws_phase_msg'), { name: it.name, phase: ph.name }), (dd) => M.setItemPhase(dd, p.id, it.id, ph.id)); } });
-      out.push({ label: `${it.parentId ? '\u2003' : '✓'} ${t('ws_phase_auto')}`, title: t('ws_phase_auto_tip'), onClick: () => { if (it.parentId) s.edit(p.id, fill(t('ws_phase_auto_msg'), { name: it.name }), (dd) => M.setItemPhase(dd, p.id, it.id, '')); } });
+    const { phase, choices } = M.phaseOf(cfg, p, it);
+    const out: { key: string; label: string; onClick: () => void; title?: string; head?: boolean }[] = [];
+    if (i > 0) out.push({ key: 'up', label: `↑ ${t('move_up')}`, onClick: () => s.edit(p.id, fill(t('ws_moved_up_msg'), { name: it.name }), (dd) => M.movePlanItem(dd, p.id, it.id, -1)) });
+    if (i >= 0 && i < rows.length - 1) out.push({ key: 'down', label: `↓ ${t('move_down')}`, onClick: () => s.edit(p.id, fill(t('ws_moved_down_msg'), { name: it.name }), (dd) => M.movePlanItem(dd, p.id, it.id, 1)) });
+    if (choices.length > 1) {
+      out.push({ key: 'ph-head', label: t('ws_phase_head'), onClick: () => {}, head: true });
+      for (const ph of choices) out.push({ key: `ph-${ph.id}`, label: `${phase?.id === ph.id ? '✓' : '\u2003'} ${phaseTip(ph)}`, onClick: () => { if (phase?.id !== ph.id) pickPhase(it, ph); } });
     }
-    out.push({ label: `× ${t('remove')}`, onClick: () => {
-      if (!M.canRemovePlanItem(ds, p.id, it.id)) { s.notice(fill(t('ws_remove_refused'), { name: it.name })); return; }
-      const n = allMicros.filter((m) => m.activityId === it.id).reduce((k, m) => k + m.tasks.length, 0);
-      s.edit(p.id, n ? fill(t('ws_removed_tasks', n), { name: it.name, n }) : fill(t('ws_removed_msg'), { name: it.name }), (dd) => M.deletePlanItem(dd, p.id, it.id));
+    out.push({ key: 'remove', label: `× ${t('remove')}`, onClick: () => {
+      const block = M.removeBlock(cfg, ds, p.id, it.id);
+      if (block) { s.notice(fill(t(`ws_remove_refused_${block}`), { name: it.name })); return; }
+      const n = allMicros.filter((m) => m.activityId === it.id).reduce((k, m) => k + m.tasks.filter((x) => tcat(x) !== 'done').length, 0);
+      s.edit(p.id, n ? fill(t('ws_removed_tasks', n), { name: it.name, n }) : fill(t('ws_removed_msg'), { name: it.name }), (dd) => M.deletePlanItem(cfg, dd, p.id, it.id));
     } });
     return out;
   };
+  /** Select a phase (again = show all): only its workstreams show, and its actions open above the chart. */
+  const togglePhase = (id: string) => { setPhaseSel((cur) => (cur === id ? null : id)); setPhaseRename(false); setPicker(null); };
+  /** Is a workstream in the selected phase? Its phase by dates, or (phases overlapping, not picked yet) one it may be in. */
+  const inSelected = (it: PlanItem) => {
+    if (!phaseSel) return true;
+    const { phase, choices } = M.phaseOf(cfg, p, it);
+    return phase ? phase.id === phaseSel : choices.some((x) => x.id === phaseSel);
+  };
   const rowsOf = (level: string) => items.filter((i) => i.level === level);
-  /** A phase's colour in words: its latest-running workstream, or that all are on time. */
-  /** A phase is a coloured label: its hover is its name and dates only, for every phase (it carries no status). */
+  /** A phase is a coloured period: pointed at, its name and dates (it carries no status). */
   const phaseTip = (ph: PlanItem) => (ph.start !== null && ph.end !== null ? `${ph.name} · ${range(ds.weeks[ph.start].start, fridayOf(ph.end))}` : ph.name);
   const grid = { gridTemplateColumns: `${labelW}px ${width}px` };
   const emptyTrack = (extra?: ReactNode) => <div className="pg-track" style={{ width }}><GridLines first={first} last={last} colW={colW} current={ds.current} />{extra}</div>;
@@ -1046,9 +1058,9 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
       // Fields that are not built in are kept on the micro achievement as values.
       const values = Object.fromEntries(Object.entries(boxes).filter(([k, v2]) => v2 && !cfg.fields.find((f) => f.key === k)?.builtin));
       const before = new Set(allMicros.map((m) => m.id));
-      // Work added past a finished workstream's end stretches its bar to that week; the message says so.
-      const stretch = it.end !== null && week > it.end;
-      s.edit(p.id, stretch ? fill(t('ws_runs_to'), { name: it.name, date: short(fridayOf(week)) }) : `${t('added')}: ${rws.map((r) => r[0]).join(', ')}`, (dd) => { for (const r of rws) M.addMicroInCell(cfg, dd, p.id, it.id, week, r[0], r[1] ?? owner, values); });
+      // The words are read once the change is made: what was added, a deliverable made to hold it, a bar that stretched.
+      const was = addBefore(s, p.id, it.id);
+      s.edit(p.id, () => addedLabel(s, was, rws.map((r) => r[0])), (dd) => { for (const r of rws) M.addMicroInCell(cfg, dd, p.id, it.id, week, r[0], r[1] ?? owner, values); });
       const added = (ds.project.get(p.id)?.deliverables.flatMap((d) => d.micros) ?? []).filter((m) => !before.has(m.id)).map((m) => m.id);
       setJustAdded((x2) => ({ ...x2, [it.id]: [...(x2[it.id] ?? []), ...added] }));
       setMicroWrong((x2) => ({ ...x2, [it.id]: [] }));
@@ -1116,7 +1128,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
           onPick={(k) => {
             setPicker(null);
             const c = cfg.phaseColors.find((x) => x.key === k);
-            s.edit(p.id, fill(t('phase_color_msg'), { name: ph.name, color: (c?.name ?? k).toLowerCase() }), (dd) => M.setPhaseColor(dd, p.id, ph.id, k));
+            s.edit(p.id, fill(t('phase_color_msg'), { name: ph.name, color: (c?.name ?? k).toLowerCase() }), (dd) => M.setPhaseColor(cfg, dd, p.id, ph.id, k));
           }} />;
       })()}
       {/* Kept short on purpose: the deliverables line and "Today" when scrolled sideways. With neither there is no band at all.
@@ -1139,6 +1151,22 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
           )}
           {showTodayBtn && <button className="btn sm" title={t('today_why')} onClick={() => { const el = scrollRef.current; if (el) el.scrollTo({ left: Math.max(0, x(ds.current) - (el.clientWidth - labelW) / 3), behavior: 'smooth' }); }}>{t('today')}</button>}
           {showDelivLine && <span className="right row wrap" style={{ gap: 12 }}><DeliverablesLine projectId={p.id} /></span>}
+        </div>
+      )}
+      {selPhase && (
+        <div className="pg-phasebar" role="region" aria-label={selPhase.name}>
+          <span className="pg-phasedot" style={cssVar(M.phaseColorOf(cfg, p, selPhase)?.value ?? 'var(--border-strong)')} />
+          {phaseRename && canMove
+            ? <input autoFocus className="pg-phasename-edit" defaultValue={selPhase.name} aria-label={t('phase_rename')} maxLength={cfg.views.timeline.nameMax}
+                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = selPhase.name; e.currentTarget.blur(); } }}
+                onBlur={(e) => { const nm = e.currentTarget.value.trim(); setPhaseRename(false); if (nm && nm !== selPhase.name) s.edit(p.id, fill(t('renamed_msg'), { old: selPhase.name, new: nm }), (dd) => M.renamePlanItem(dd, p.id, selPhase.id, nm)); }} />
+            : <span>{fill(t('phase_showing'), { name: phaseTip(selPhase) })}</span>}
+          {canMove && !phaseRename && <>
+            <button className="linkbtn" onClick={() => setPhaseRename(true)}>{t('phase_rename')}</button>
+            {(cfg.phaseColors ?? []).length > 0 && <button className="linkbtn" onClick={() => setPicker(picker ? null : selPhase.id)}>{t('phase_colour')}</button>}
+            <button className="linkbtn" onClick={() => { setPhaseSel(null); s.edit(p.id, fill(t('phase_removed_msg'), { name: selPhase.name }), (dd) => M.deletePlanItem(cfg, dd, p.id, selPhase.id)); }}>{t('remove')}</button>
+          </>}
+          <button className="linkbtn right" onClick={() => togglePhase(selPhase.id)}>{t('phase_show_all')}</button>
         </div>
       )}
       <div className="pg-headwrap" ref={headRef}>
@@ -1168,7 +1196,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
             return (
             <div key={lv.key} className="pg-row pg-band" data-lanes={nLanes} style={{ ...grid, minHeight: bandH }}>
               <div className="pg-label small muted"><span title={levelTip(s, lv)}>{lv.plural}</span>
-                {canMove && !compact && <AddLine placeholder={t('add_phase')} onAdd={(rws) => addPhases(lv.key, rws.map((r) => r[0]))} />}
+                {canMove && !compact && <AddLine placeholder={t('add_phase')} onAdd={(rws) => addPhases(lv.key, rws)} />}
               </div>
               <div className="pg-track" style={{ width }}
                 onPointerDown={(e) => { if (!canMove) return; const w = weekAt(e.clientX, e.currentTarget); trackRef.current = e.currentTarget; capture(e.currentTarget, e.pointerId); setDrag({ kind: 'draw', level: lv.key, from: w, startAt: w, endAt: w, moved: false }); }}>
@@ -1176,43 +1204,37 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                 {rowsOf(lv.key).map((it) => {
                   const v = live(it);
                   if (v.start === null || v.end === null) return null;
-                  const st = roll.phases.get(it.id) ?? 'none';
+                  const color = M.phaseColorOf(cfg, p, it);
+                  const track = () => trackRef.current;
                   return (
-                    // Its own colour (chosen, else by its order); status is a small dot before the name, only when late or at risk.
-                    <div key={it.id} className={`pg-phase ${picker === it.id ? 'picking' : ''}`} data-id={it.id} data-lane={lanes.get(it.id) ?? 0} data-color={M.phaseColorOf(cfg, p, it)?.key ?? ''} title={phaseTip(it)}
-                      style={{ left: x(v.start), width: (v.end - v.start + 1) * colW, ...(nLanes > 1 ? { top: 6 + (lanes.get(it.id) ?? 0) * laneH, bottom: 'auto', height: laneH - 8 } : {}), ...cssVar(M.phaseColorOf(cfg, p, it)?.value ?? 'var(--border-strong)') }}
-                      onMouseEnter={(e) => {
-                        // Cut short: the name (or the box inside it that holds the text) is narrower than its text.
-                        const cut = [...e.currentTarget.querySelectorAll<HTMLElement>('.pg-name, .pg-name .editable')].some((el) => el.scrollWidth > el.clientWidth + 1);
-                        if (!cut) return;
-                        const r = e.currentTarget.getBoundingClientRect();
-                        setPhaseTipAt({ id: it.id, left: r.left, right: r.right, top: r.top });
-                      }}
+                    // Its own colour. Clicked: selected (only its workstreams show; its actions open above the chart).
+                    // Dragged: moved; its two edges stretch it. Pointed at: its name and dates.
+                    <div key={it.id} className={`pg-phase ${phaseSel === it.id ? 'on' : ''}`} data-id={it.id} data-lane={lanes.get(it.id) ?? 0} data-color={color?.key ?? ''}
+                      role="button" tabIndex={0} aria-pressed={phaseSel === it.id} aria-label={`${phaseTip(it)}. ${t('phase_click_tip')}`}
+                      style={{ left: x(v.start), width: (v.end - v.start + 1) * colW, ...(nLanes > 1 ? { top: 6 + (lanes.get(it.id) ?? 0) * laneH, bottom: 'auto', height: laneH - 8 } : {}), ...cssVar(color?.value ?? 'var(--border-strong)') }}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePhase(it.id); } }}
+                      onClick={() => { if (!canMove) togglePhase(it.id); }}
+                      onMouseEnter={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPhaseTipAt({ id: it.id, left: r.left, right: r.right, top: r.top, bottom: r.bottom }); }}
                       onMouseLeave={() => setPhaseTipAt(null)}
-                      onPointerDown={(e) => { setPhaseTipAt(null); down(e, { kind: 'move', itemId: it.id, from: weekAt(e.clientX, e.currentTarget.parentElement!), startAt: v.start!, endAt: v.end! }); }}>
-                      {canMove && <span className="pg-handle l" onPointerDown={(e) => down(e, { kind: 'start', itemId: it.id, from: weekAt(e.clientX, e.currentTarget.parentElement!.parentElement!), startAt: v.start!, endAt: v.end! })} />}
-                      <span className="pg-name" onPointerDown={(e) => e.stopPropagation()}>
-                        {editable ? <EditText value={it.name} onSave={(nm) => s.edit(p.id, nm, (dd) => M.renamePlanItem(dd, p.id, it.id, nm))} /> : it.name}
-                      </span>
-                      {/* Tasks by aplyd: Remove waits in ⋯ beside the name, away from the edges that are dragged (no × on the edge). */}
-                      {canMove && <span className="pg-phmenu" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
-                        <RowMenu label={`${t('row_menu')}: ${it.name}`} items={[
-                          { label: `× ${t('remove')}`, onClick: () => s.edit(p.id, `${t('remove')}: ${it.name}`, (dd) => M.deletePlanItem(dd, p.id, it.id)) },
-                        ]} />
-                      </span>}
-                      {canMove && <span className="pg-handle r" onPointerDown={(e) => down(e, { kind: 'end', itemId: it.id, from: weekAt(e.clientX, e.currentTarget.parentElement!.parentElement!), startAt: v.start!, endAt: v.end! })} />}
+                      onPointerDown={(e) => { setPhaseTipAt(null); trackRef.current = e.currentTarget.parentElement as HTMLDivElement; down(e, { kind: 'move', itemId: it.id, from: weekAt(e.clientX, track()!), startAt: v.start!, endAt: v.end! }); }}>
+                      {canMove && <span className="pg-handle l" onPointerDown={(e) => { trackRef.current = e.currentTarget.closest('.pg-track') as HTMLDivElement; down(e, { kind: 'start', itemId: it.id, from: weekAt(e.clientX, track()!), startAt: v.start!, endAt: v.end! }); }} />}
+                      <span className="pg-name">{it.name}</span>
+                      {canMove && <span className="pg-handle r" onPointerDown={(e) => { trackRef.current = e.currentTarget.closest('.pg-track') as HTMLDivElement; down(e, { kind: 'end', itemId: it.id, from: weekAt(e.clientX, track()!), startAt: v.start!, endAt: v.end! }); }} />}
                     </div>
                   );
                 })}
                 {drag?.kind === 'draw' && drag.level === lv.key && drag.moved && <div className="pg-phase ghost" style={{ left: x(drag.startAt), width: (drag.endAt - drag.startAt + 1) * colW }} />}
+                {/* No phase yet: the band says it can be drawn on. */}
+                {canMove && !rowsOf(lv.key).length && !naming && !(drag?.kind === 'draw' && drag.level === lv.key) && <span className="pg-bandhint">{t('phase_band_hint')}</span>}
                 {naming?.level === lv.key && (
-                  <input autoFocus className="pg-namer" style={{ left: x(naming.start), width: Math.max(150, (naming.end - naming.start + 1) * colW) }} placeholder={t('new_phase')}
+                  // Enter (or leaving the box) saves once; Escape empties it first, so nothing is added.
+                  <input autoFocus className="pg-namer" style={{ left: x(naming.start), width: (naming.end - naming.start + 1) * colW }} placeholder={t('new_phase')} maxLength={cfg.views.timeline.nameMax}
                     onPointerDown={(e) => e.stopPropagation()}
                     onKeyDown={(e) => {
-                      if (e.key === 'Escape') { e.stopPropagation(); setNaming(null); }
-                      if (e.key === 'Enter') { const name = e.currentTarget.value; const nm = naming; setNaming(null); if (name.trim()) s.edit(p.id, `${t('added')}: ${name}`, (dd) => { addDrawnPhase(dd, nm.level, name, nm.start, nm.end); }); }
+                      if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.value = ''; e.currentTarget.blur(); }
+                      if (e.key === 'Enter') e.currentTarget.blur();
                     }}
-                    onBlur={(e) => { const name = e.currentTarget.value; const nm = naming; setNaming(null); if (name.trim() && nm) s.edit(p.id, `${t('added')}: ${name}`, (dd) => { addDrawnPhase(dd, nm.level, name, nm.start, nm.end); }); }} />
+                    onBlur={(e) => saveDrawnPhase(e.currentTarget.value)} />
                 )}
               </div>
             </div>
@@ -1221,7 +1243,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
 
           <div className="pg-body">
             {bars.map((lv) => {
-              const rows = rowsOf(lv.key);
+              const rows = rowsOf(lv.key).filter(inSelected);
               return (
                 <div key={lv.key}>
                   <div className="pg-row pg-grouphead pg-colhead" style={grid}>
@@ -1239,7 +1261,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                     const others = items.filter((o2) => o2.level === it.level && o2.id !== it.id);
                     const ms = allMicros.filter((m) => m.activityId === it.id);
                     const isOpen = canOpen && o.ws.includes(it.id);
-                    const status = !r ? '' : r.pushedBy && r.late > 0 ? t('pushed_by', r.late).replace('{n}', String(r.late)).replace('{name}', r.pushedBy.name)
+                    const status = !r ? ''
                       : r.late > 0 && r.fill < 1 ? `${r.late} ${r.late === 1 ? t('day_late_word') : t('days_late_word')}`
                       : r.fill >= 1 && r.total > 0 && r.ownLate > 0 ? t(r.ownLate === 1 ? 'finished_late_one' : 'finished_late').replace('{n}', String(r.ownLate))
                       // Tasks by aplyd: no "N weeks earlier/later than planned" under the name; a moved bar's planned dates
@@ -1258,7 +1280,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                     // Hours, on opening: a quiet button beside ⋯ (no heading line carries it).
                     const wHours = isOpen && hoursOn && ms.some((m) => m.tasks.length) && layerOf(cfg, 'workstream', 'hours') === 'open';
                     // The number of days late this row's own line prints, if any (a deliverable's label does not repeat it).
-                    const wsLateShown = r && facts.glance.some((f) => f.key === 'status') && r.late > 0 && (r.pushedBy || r.fill < 1) ? r.late : null;
+                    const wsLateShown = r && facts.glance.some((f) => f.key === 'status') && r.late > 0 && r.fill < 1 ? r.late : null;
                     const tip = [doneText, status, r?.droppedN ? t('dropped_count').replace('{n}', String(r.droppedN)) : ''].filter(Boolean).join(' · ');
                     return (
                       <div key={it.id} className="pg-wblock">
@@ -1270,7 +1292,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                               {wHours && <span className="right hov"><HoursButton tasks={ms.flatMap((m) => m.tasks)} project={p} title={it.name} /></span>}
                               {editable && (
                                 <span className={`${wHours ? '' : 'right'} hov`}><RowMenu label={`${t('row_menu')}: ${it.name}`} items={[
-                                  { label: `◇ ${t('add_deliverable_short')}`, onClick: () => setPlacing({ activityId: it.id, date: notPast(r?.expectedEnd ?? fridayOf(v.end ?? ds.current)), week: v.end ?? ds.current }) },
+                                  { label: `◇ ${t('add_deliverable_short')}`, onClick: () => setPlacing({ activityId: it.id, date: notPast(fridayOf(v.end ?? ds.current)), week: v.end ?? ds.current }) },
                                   // Tasks by aplyd: order, phase link and remove (basics the tracker had no button for).
                                   ...wsMenu(it, rows),
                                 ]} /></span>
@@ -1282,6 +1304,17 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                                 {hoursOn && layerOf(cfg, 'workstream', 'hours') === 'glance' && <> · <HoursNum tasks={ms.flatMap((m) => m.tasks)} project={p} title={it.name} short /></>}
                               </div>
                             )}
+                            {/* Phases overlap where it starts: asked once which one it is in (elsewhere its dates say it). */}
+                            {(() => {
+                              const { phase, choices } = M.phaseOf(cfg, p, it);
+                              if (phase || choices.length < 2) return null;
+                              const list = listWords(t, choices.map((c) => c.name));
+                              return (
+                                <div className="small pg-phaseask" title={fill(t('ws_phase_ask_tip'), { list })}>
+                                  {canMove ? <>{t('ws_phase_ask')}{' '}{choices.map((c, k) => <Fragment key={c.id}>{k > 0 && ' · '}<button className="linkbtn" onClick={() => pickPhase(it, c)}>{c.name}</button></Fragment>)}</> : fill(t('ws_phase_ask_view'), { list })}
+                                </div>
+                              );
+                            })()}
                           </div>
                           <div className="pg-track" style={{ width }}
                             onPointerDown={(e) => {
@@ -1315,7 +1348,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                                     const inWeek = weekItems(ms, w, ds.current);
                                     const ok = inWeek.filter((m) => m.commitments.find((c) => c.week === w)?.outcome === 'achieved').length;
                                     const coming = w > ds.current;
-                                    const label = !inWeek.length ? '' : `${ok}/${inWeek.length}`;
+                                    const label = weekFigure(ok, inWeek.length);
                                     // Judged only once its week is over (weekOver): this week shows green when all is done, else no colour.
                                     const color = !inWeek.length || w > ds.current ? undefined : ok === inWeek.length ? kept('green') : !weekOver(ds, w) ? undefined : ok === 0 ? kept('red') : kept('amber');
                                     const vars = { date: short(ds.weeks[w].start), n: inWeek.length, done: ok };
@@ -1332,7 +1365,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                                 {editable && !compact && (
                                   <button className="pg-adddel hov" style={{ left: x(v.end + 1) + 8 }} title={t('add_deliverable_short')} aria-label={t('add_deliverable_short')}
                                     onPointerDown={(e) => e.stopPropagation()} aria-expanded={placing?.activityId === it.id}
-                                    onClick={(e) => { e.stopPropagation(); setPlacing(placing?.activityId === it.id ? null : { activityId: it.id, date: notPast(r?.expectedEnd ?? fridayOf(v.end!)), week: v.end! }); }}>◇+</button>
+                                    onClick={(e) => { e.stopPropagation(); setPlacing(placing?.activityId === it.id ? null : { activityId: it.id, date: notPast(fridayOf(v.end!)), week: v.end! }); }}>◇+</button>
                                 )}
                               </>
                             )}
@@ -1342,10 +1375,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                               const openD = () => { const sp = itemSpec(s, d.id); if (sp) s.openDrill(sp); };
                               const many = cl.items.length > 1;
                               const fl = delivFlags(s, d);
-                              // Late only because the workstream was pushed: the hover names the cause, as the row does.
-                              const why = (c: (typeof cl.items)[number]) => (r?.pushedBy && !c.st.delivered && c.st.late && c.st.late > r.ownLate
-                                ? fill(t('late_pushed_tip'), { late: fill(t('deliv_late', c.st.late), { n: c.st.late }), name: r.pushedBy.name }) : '');
-                              const tip = cl.items.map((c) => `${c.d.title} · ${why(c) ? `${short(c.d.baseline)} · ${why(c)}` : c.st.text}`).join('\n');
+                              const tip = cl.items.map((c) => `${c.d.title} · ${c.st.text}`).join('\n');
                               // The same days late already on the workstream's line: the label keeps only the date, in the lateness
                               // colour, and the sentence waits for pointing. A different number stays on the label.
                               const sameLate = !many && !st.delivered && !!st.late && wsLateShown === st.late;
@@ -1360,12 +1390,13 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                                       e.stopPropagation();
                                       // Several in one place open the row at its deliverables; one alone can be dragged to another week.
                                       if (many) { openCluster(cl.items.map((c) => c.d.id), d.baseline, it.name); return; }
-                                      if (!editable) { openD(); return; }
+                                      // Delivered is a fact with its date: it opens, it is never dragged.
+                                      if (!editable || d.deliveredOn) { openD(); return; }
                                       trackRef.current = e.currentTarget.parentElement as HTMLDivElement; if (editable) capture(e.currentTarget, e.pointerId);
                                       const w = weekAt(e.clientX, trackRef.current); setDrag({ kind: 'move', marker: d.id, from: w, startAt: w, endAt: w, moved: false });
                                     }}>{many && <span className="pg-mcount">{cl.items.length}</span>}</span>
                                   {!compact && (
-                                    <span className={`pg-dlabel ${cl.side === 'left' ? 'left' : ''}`} data-id={d.id} data-planned={d.baseline} data-ready={fl.allDone ? '1' : '0'} style={cl.side === 'left' ? { right: width - left + 12 } : { left: left + 12, maxWidth: Math.max(80, width - left - 16) }} onPointerDown={(e) => e.stopPropagation()} title={many || why(cl.rep) || sameLate || !stateOn ? tip : undefined}>
+                                    <span className={`pg-dlabel ${cl.side === 'left' ? 'left' : ''}`} data-id={d.id} data-planned={d.baseline} data-ready={fl.allDone ? '1' : '0'} style={cl.side === 'left' ? { right: width - left + 12 } : { left: left + 12, maxWidth: Math.max(80, width - left - 16) }} onPointerDown={(e) => e.stopPropagation()} title={many || sameLate || !stateOn ? tip : undefined}>
                                       {renaming === d.id
                                         ? <input autoFocus className="pg-dname-edit" defaultValue={d.title} aria-label={t('rename')}
                                             onKeyDown={(e) => { if (e.key === 'Enter') { const v = e.currentTarget.value; setRenaming(null); if (v.trim() && v !== d.title) s.edit(p.id, `${s.level('deliverable').name}: ${v}`, (dd) => M.renameItem(dd, d.id, v)); } if (e.key === 'Escape') setRenaming(null); }}
@@ -1401,30 +1432,25 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                       </div>
                     );
                   })}
-                  {editable && !compact && (
+                  {/* One phase shown and none of its workstreams start in it: said in one line, not an empty chart. */}
+                  {selPhase && !rows.length && (
+                    <div className="pg-row" style={{ ...grid, minHeight: 46 }}>
+                      <div className="pg-label small muted">{fill(t('phase_none'), { name: selPhase.name })}</div>
+                      {emptyTrack()}
+                    </div>
+                  )}
+                  {/* While one phase is shown the add line waits (a new workstream may not be in it): Show all brings it back. */}
+                  {editable && !compact && !phaseSel && (
                     <div className="pg-row pg-addrow" style={{ ...grid, minHeight: rows.length ? 46 : rowH }}>
                       <div className="pg-label">
-                        <AddLine placeholder={rows.length ? t('add_activity') : t('first_activity')} onAdd={(rws) => s.edit(p.id, `${t('added')}: ${rws.map((r) => r[0]).join(', ')}`, (dd) => {
-                          for (const r of rws) {
-                            const toWeek = (v?: string) => {
-                              if (!v?.trim()) return null;
-                              const num = Number(v);
-                              if (Number.isFinite(num) && num > 0 && num <= ds.weeks.length) return p.startWeek + num - 1;
-                              const d = new Date(v);
-                              if (isNaN(d.getTime())) return null;
-                              const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                              const i = ds.weeks.findIndex((wk) => wk.start <= iso && iso <= wk.end);
-                              return i >= 0 ? i : null;
-                            };
-                            const a = toWeek(r[1]), b = toWeek(r[2]);
-                            M.addPlanItem(dd, p.id, lv.key, r[0], a, b ?? a);
-                          }
+                        <AddLine placeholder={rows.length ? t('add_activity') : t('first_activity')} onAdd={(rws) => s.edit(p.id, addedMsg(rws.map((r) => r[0])), (dd) => {
+                          for (const r of rws) { const { a, b } = M.typedWeeks(ds, r[1], r[2]); M.addPlanItem(cfg, dd, p.id, lv.key, r[0], a, b); }
                         })} />
                       </div>
                       {emptyTrack()}
                     </div>
                   )}
-                  {editable && !compact && rows.length < cfg.views.timeline.minRows && Array.from({ length: cfg.views.timeline.minRows - rows.length }, (_, i) => (
+                  {editable && !compact && !phaseSel && rows.length < cfg.views.timeline.minRows && Array.from({ length: cfg.views.timeline.minRows - rows.length }, (_, i) => (
                     <div key={`ghost-${i}`} className="pg-row pg-ghostrow" style={{ ...grid, minHeight: rowH }} aria-hidden>
                       <div className="pg-label" />
                       {emptyTrack()}
@@ -1440,11 +1466,13 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
       {readOnly && <div style={{ marginTop: 6 }}><button className="btn sm" onClick={() => router.push(planHref('plan', { p: p.id }))}>{t('open_plan')} ›</button></div>}
       {phaseTipAt && !drag && !picker && typeof document !== 'undefined' && (() => {
         const ph = items.find((i) => i.id === phaseTipAt.id);
+        // Above the phase (below it when the phase is near the window's top); from its left edge, or in the window's
+        // right half ending at its right edge, so it stays on the page.
+        const below = phaseTipAt.top < 48;
+        const right = phaseTipAt.left > window.innerWidth / 2;
         return ph ? createPortal(
-          // Over the phase's left edge; in the window's right half, ending at its right edge, so it stays on the page.
-          <div className="pg-landtip pg-phasetip" style={phaseTipAt.left > window.innerWidth / 2
-            ? { left: Math.min(window.innerWidth - 8, phaseTipAt.right), top: Math.max(8, phaseTipAt.top - 6), transform: 'translate(-100%, -100%)' }
-            : { left: Math.max(8, phaseTipAt.left), top: Math.max(8, phaseTipAt.top - 6) }}>{phaseTip(ph)}</div>, portalRoot()) : null;
+          <div className={`pg-landtip pg-phasetip ${below ? 'below' : 'above'} ${right ? 'fromright' : ''}`}
+            style={{ left: right ? Math.min(window.innerWidth - 8, phaseTipAt.right) : Math.max(8, phaseTipAt.left), top: below ? phaseTipAt.bottom + 6 : phaseTipAt.top - 6 }}>{phaseTip(ph)}</div>, portalRoot()) : null;
       })()}
       {/* While a box or a task's mark is dragged, where it will land shows beside the pointer. */}
       {tip && drag?.dragged && !drag.fixed && (drag.micro || drag.task) && typeof document !== 'undefined' && createPortal(

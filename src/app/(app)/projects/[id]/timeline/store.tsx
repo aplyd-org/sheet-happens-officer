@@ -3,9 +3,9 @@
 // change what, edits with Undo, the side panel), here for one project of Tasks by aplyd. A change runs on the screen at
 // once and is replayed on the server call for call (see lib/plan.ts); the server's answer then replaces the screen's copy.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api } from "@/components/api";
+import { api, todayIST } from "@/components/api";
 import * as E from "@/lib/timeline/mutate";
-import { expectedFor, withFacts, type Expected } from "@/lib/timeline/analysis";
+import { expectedFor, type Expected } from "@/lib/timeline/analysis";
 import { CFG, CFG_ARG, DS_ARG, PLAN_OPS, buildDs, fitSpan, reindex, type Op, type PlanData, type TaskMeta } from "@/lib/timeline/calendar";
 import type { Config, LevelDef, LevelRole, StatusDef } from "@/lib/timeline/types";
 import type { Dataset, Project } from "@/lib/timeline/model";
@@ -84,6 +84,9 @@ export function useStore(): Store {
 const ROLE_EDIT: Role = { key: "project_manager", name: "Leader or Editor", scope: "all" };
 const ROLE_VIEW: Role = { key: "viewer", name: "Viewer", scope: "all", readOnly: true };
 const seedNow = () => Math.random().toString(36).slice(2, 10).padEnd(8, "0");
+const DAY_CHANGED = "A new day has started since this page was opened. The plan is shown again as it is today: please make your change again.";
+/** The words of a change, kept short enough for Undo and Activity (a long list of names ends "…"). */
+const clip = (text: string) => (text.length > 300 ? `${text.slice(0, 299).trimEnd()}…` : text);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function TimelineStore({ data, setData, reload, openTask, onChanged, children }: {
@@ -95,6 +98,9 @@ export function TimelineStore({ data, setData, reload, openTask, onChanged, chil
   useLayoutEffect(() => { changed.current = onChanged; }, [onChanged]);
   const cfg = CFG;
   const [planMode, setPlanMode] = useState<"track" | "plan">("track");
+  // The mode a change is made in travels with it (the server settles the plan the same way).
+  const planModeRef = useRef<"track" | "plan">("track");
+  useLayoutEffect(() => { planModeRef.current = data.viewer.canEdit ? planMode : "track"; }, [planMode, data.viewer.canEdit]);
   const [lastEdit, setLastEdit] = useState<Store["lastEdit"]>(null);
   const [stack, setStack] = useState<DrillSpec[]>([]);
   const ds = useMemo(() => { const d = buildDs(cfg, data); fitSpan(d.projects[0], d.current); return d; }, [cfg, data]);
@@ -104,12 +110,20 @@ export function TimelineStore({ data, setData, reload, openTask, onChanged, chil
   const dataRef = useRef(data);
   useLayoutEffect(() => { dataRef.current = data; }, [data]);
   const queue = useRef<Promise<void>>(Promise.resolve());
-  const an = useMemo(() => ({ expected: withFacts(true, () => expectedFor(cfg, ds, ds.projects[0], ds.current)) }), [cfg, ds]);
+  // The plan version the server last confirmed. A change says which version it was made on; while changes are on their
+  // way the next one is sent once the one before is answered, so it carries the version that answer gave.
+  const version = useRef(data.version);
+  const pending = useRef(0);
+  useLayoutEffect(() => { if (!pending.current) version.current = data.version; }, [data]);
+  const an = useMemo(() => ({ expected: expectedFor(cfg, ds, ds.projects[0], ds.current) }), [cfg, ds]);
   const notice = useCallback((label: string) => setLastEdit((l) => ({ label, n: (l?.n ?? 0) + 1, plain: true })), []);
 
   const edit = useCallback<Store["edit"]>((_projectId, label, fn) => {
     if (!dataRef.current.viewer.canEdit) return;
     const base = dataRef.current;
+    // A page left open past midnight: this week, promises and fixed dates may differ today. Shown again first.
+    if (base.today !== todayIST()) { notice(DAY_CHANGED); reload(); return; }
+    const mode: "track" | "plan" = planModeRef.current;
     const local = buildDs(cfg, { today: base.today, people: base.people, project: structuredClone(base.project) });
     const p = local.projects[0];
     fitSpan(p, local.current);
@@ -119,8 +133,12 @@ export function TimelineStore({ data, setData, reload, openTask, onChanged, chil
     E.seedIds(seed);
     REC = { ops: [], cfg, ds: local };
     let ops: Op[] = [];
-    try { fn(local); ops = REC.ops; } finally { REC = null; E.seedIds(null); }
-    reindex(local);
+    try {
+      try { fn(local); ops = REC.ops; } finally { REC = null; }
+      reindex(local);
+      // The same settling step the server runs after every change (see E.settle), with the same seed for any new ids.
+      if (ops.length) { E.settle(cfg, local, p.id, mode); reindex(local); }
+    } finally { E.seedIds(null); }
     fitSpan(p, local.current);
     // A change that changed nothing (a blank rename, a drag back to the same week) adds no step and no message.
     if (!ops.length || same(before, p)) return;
@@ -130,9 +148,11 @@ export function TimelineStore({ data, setData, reload, openTask, onChanged, chil
     let text = "";
     try { text = typeof label === "function" ? label() : label; } finally { after.current = null; }
     setData(next);
+    pending.current++;
     queue.current = queue.current.then(async () => {
-      const r = await api<PlanData>("POST", `/api/projects/${p.id}/plan/edit`, { label: text, seed, ops });
-      if (r.ok) { if (dataRef.current === next) setData(r.data); changed.current?.(); }
+      const r = await api<PlanData>("POST", `/api/projects/${p.id}/plan/edit`, { label: clip(text), seed, ops, version: version.current, mode });
+      pending.current--;
+      if (r.ok) { version.current = r.data.version; if (dataRef.current === next) setData(r.data); changed.current?.(); }
       else { notice(r.error ?? "That change was not saved."); reload(); }
     });
   }, [cfg, setData, notice, reload]);

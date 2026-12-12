@@ -22,14 +22,14 @@ export function planFromTemplate(cfg: Config, tpl: TemplateDef, pid: string, sta
   const items: Plan['items'] = [];
   tpl.phases.forEach((ph, i) => {
     const start = startWeek + ph.startWeek, end = startWeek + ph.endWeek - 1;
-    items.push({ id: `${pid}-ph${i + 1}`, level: L.phase, name: ph.name, start, end, ...(agreed ? { plannedStart: start, plannedEnd: end } : {}) });
+    items.push({ id: `${pid}-ph${i + 1}`, level: L.phase, name: ph.name, start, end });
   });
   tpl.deliverables.forEach((td, di) => {
     const aid = `${pid}-a${di + 1}`;
     const start = startWeek + td.startWeek, end = startWeek + td.dueWeek - 1;
-    const phase = items.find((x) => x.level === L.phase && x.start !== null && x.end !== null && x.start <= start && start <= x.end);
+    // Which phase it counts toward follows its dates (phaseOf), as for every workstream: no link is stored.
     items.push({
-      id: aid, level: L.activity, name: td.activity, start, end, parentId: phase?.id, after: di > 0 ? `${pid}-a${di}` : undefined,
+      id: aid, level: L.activity, name: td.activity, start, end,
       ...(agreed ? { plannedStart: start, plannedEnd: end } : {}),
     });
     const d = deliverables[di];

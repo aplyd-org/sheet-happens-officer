@@ -3,14 +3,14 @@
 // ZZ-TEST project and throwaway @aplyd.com people, cleaned up through the API in afterAll.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { account, cleanupZz, istDate, task, versionNow, zzProject, type Account } from "./helpers";
-import { weekIndexOf } from "@/lib/timeline/calendar";
+import { weekIndexOf, weekStartOf, CAL_WEEKS } from "@/lib/timeline/calendar";
 import { addDays, lastWorkingDay, parse } from "@/lib/timeline/dates";
 
 let leader: Account, editor: Account, viewer: Account, outsider: Account;
 let projectId = "";
 const today = istDate(0);
 const thisWeek = weekIndexOf(today);
-const monday = (w: number) => addDays("2024-01-01", w * 7);
+const monday = (w: number) => weekStartOf(w);
 
 type Plan = {
   version: number;
@@ -28,8 +28,11 @@ const plan = async (who: Account = leader): Promise<Plan> => {
   return r.json;
 };
 let seedN = 0;
-const edit = (who: Account, label: string, ops: { fn: string; args: unknown[] }[]) =>
-  who.c.post(`/api/projects/${projectId}/plan/edit`, { label, seed: `t${(seedN++).toString(36).padStart(5, "0")}`, ops });
+/** One change as the screen sends it: made on the plan version it last had (read first here), in Track mode unless said. */
+const edit = async (who: Account, label: string, ops: { fn: string; args: unknown[] }[], opts: { version?: number; mode?: "track" | "plan" } = {}) => {
+  const version = opts.version ?? (await who.c.get(`/api/projects/${projectId}/plan`)).json?.version ?? 0;
+  return who.c.post(`/api/projects/${projectId}/plan/edit`, { label, seed: `t${(seedN++).toString(36).padStart(5, "0")}`, ops, version, mode: opts.mode ?? "track" });
+};
 const micros = (p: Plan) => p.project.deliverables.flatMap((d) => d.micros);
 
 beforeAll(async () => {
@@ -44,7 +47,7 @@ describe("who may see and change the plan", () => {
   it("everyone on the project sees it; only a Leader or Editor may change it", async () => {
     expect((await plan(viewer)).viewer.canEdit).toBe(false);
     expect((await plan(editor)).viewer.canEdit).toBe(true);
-    const r = await edit(viewer, "x", [{ fn: "addPlanItem", args: ["$ds", projectId, "phase", "Nope", thisWeek, thisWeek] }]);
+    const r = await edit(viewer, "x", [{ fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "phase", "Nope", thisWeek, thisWeek] }]);
     expect(r.status).toBe(403);
   });
   it("someone outside the project gets not found, before the body is read", async () => {
@@ -73,9 +76,9 @@ describe("a plan on the project's own tasks", () => {
 
   it("adds a phase and a workstream, and a micro achievement typed for this week is promised at once", async () => {
     const seed = "abcd1234";
-    const r = await leader.c.post(`/api/projects/${projectId}/plan/edit`, { label: "Added: Design, Content", seed, ops: [
-      { fn: "addPlanItem", args: ["$ds", projectId, "phase", "Design", thisWeek, thisWeek + 3] },
-      { fn: "addPlanItem", args: ["$ds", projectId, "activity", "Content", thisWeek, thisWeek + 4] },
+    const r = await leader.c.post(`/api/projects/${projectId}/plan/edit`, { label: "Added: Design, Content", seed, version: (await plan()).version, mode: "track", ops: [
+      { fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "phase", "Design", thisWeek, thisWeek + 3] },
+      { fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "activity", "Content", thisWeek, thisWeek + 4] },
     ] });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const items = (r.json as Plan).project.plan.items;
@@ -145,13 +148,39 @@ describe("a plan on the project's own tasks", () => {
     expect((await leader.c.get(`/api/tasks/${taskId}`)).json.task.completedAt).toBeNull();
   });
 
-  it("Undo warns when the plan changed again since", async () => {
+  it("Undo is refused once the plan changed again since: the later change is undone first, never wiped", async () => {
     const a = await edit(leader, "Content renamed", [{ fn: "renamePlanItem", args: ["$ds", projectId, wsId, "Copy"] }]);
     const id = a.headers.get("x-undo-id")!;
     await edit(editor, "Copy renamed", [{ fn: "renamePlanItem", args: ["$ds", projectId, wsId, "Words"] }]);
     const u = await leader.c.post(`/api/actions/${id}/undo`, {});
     expect(u.status).toBe(409);
-    expect(u.json.needsConfirm).toBe("conflict");
+    expect(u.json.needsConfirm).toBeUndefined();
+    // "Undo anyway" is not offered for a plan: it would also wipe the later change.
+    const again = await leader.c.post(`/api/actions/${id}/undo`, { anyway: true });
+    expect(again.status).toBe(409);
+    expect((await plan()).project.plan.items.find((i) => i.id === wsId)?.name).toBe("Words");
+  });
+
+  it("a change made on a plan that has changed since is not saved: the screen is told to show the plan again", async () => {
+    const v = (await plan()).version;
+    expect((await edit(leader, "a", [{ fn: "renamePlanItem", args: ["$ds", projectId, wsId, "Words 2"] }], { version: v })).status).toBe(200);
+    const stale = await edit(editor, "b", [{ fn: "renamePlanItem", args: ["$ds", projectId, wsId, "Words 3"] }], { version: v });
+    expect(stale.status).toBe(409);
+    expect(stale.json.code).toBe("stale_plan");
+    expect((await plan()).project.plan.items.find((i) => i.id === wsId)?.name).toBe("Words 2");
+    await edit(leader, "back", [{ fn: "renamePlanItem", args: ["$ds", projectId, wsId, "Words"] }]);
+  });
+
+  it("what a change brings in is checked: weeks on the calendar, names present and not too long, no more than 50 calls", async () => {
+    const bad = async (ops: { fn: string; args: unknown[] }[]) => (await edit(leader, "x", ops)).status;
+    expect(await bad([{ fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "activity", "Far", CAL_WEEKS + 5, CAL_WEEKS + 6] }])).toBe(400);
+    expect(await bad([{ fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "activity", "Half", 1.5, 3] }])).toBe(400);
+    expect(await bad([{ fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "activity", "  ", thisWeek, thisWeek] }])).toBe(400);
+    expect(await bad([{ fn: "renamePlanItem", args: ["$ds", projectId, wsId, "x".repeat(201)] }])).toBe(400);
+    expect(await bad([{ fn: "movePlanItem", args: ["$ds", projectId, wsId, 3] }])).toBe(400);
+    expect(await bad(Array.from({ length: 51 }, () => ({ fn: "renamePlanItem", args: ["$ds", projectId, wsId, "Words"] })))).toBe(400);
+    const p = (await leader.c.post(`/api/projects/${projectId}/plan/edit`, { label: "x", seed: "abcd9999", ops: [{ fn: "renamePlanItem", args: ["$ds", projectId, wsId, "Q"] }] }));
+    expect(p.status).toBe(400);
   });
 
   it("Postpone moves it to next week with its open tasks, keeping the week it was promised for", async () => {
@@ -207,9 +236,9 @@ describe("workstreams: order, phase link and remove", () => {
 
   it("a workstream moves up or down among the workstreams, and the order is kept", async () => {
     const r = await edit(leader, "Added: Build, Alpha, Beta", [
-      { fn: "addPlanItem", args: ["$ds", projectId, "phase", "Build", thisWeek + 1, thisWeek + 6] },
-      { fn: "addPlanItem", args: ["$ds", projectId, "activity", "Alpha", thisWeek + 1, thisWeek + 4] },
-      { fn: "addPlanItem", args: ["$ds", projectId, "activity", "Beta", thisWeek + 2, thisWeek + 5] },
+      { fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "phase", "Build", thisWeek + 1, thisWeek + 6] },
+      { fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "activity", "Alpha", thisWeek + 1, thisWeek + 4] },
+      { fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "activity", "Beta", thisWeek + 2, thisWeek + 5] },
     ]);
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const p = r.json as Plan;
@@ -224,11 +253,20 @@ describe("workstreams: order, phase link and remove", () => {
     expect((await plan()).project.plan.items.filter((i) => i.level === "phase").map((i) => i.name)).toEqual(["Design", "Build"]);
   });
 
-  it("a workstream can be linked to a phase, and the link taken off again", async () => {
-    await edit(leader, "Alpha now counts toward Build", [{ fn: "setItemPhase", args: ["$ds", projectId, alpha, build] }]);
+  it("where phases overlap at its start, which one a workstream is in is picked (and can be opened again)", async () => {
+    // Alpha starts where Design and Build overlap.
+    await edit(leader, "Alpha is now in Build", [{ fn: "setItemPhase", args: ["$cfg", "$ds", projectId, alpha, build] }]);
     expect(item(await plan(), alpha)?.parentId).toBe(build);
-    await edit(leader, "Alpha by its dates", [{ fn: "setItemPhase", args: ["$ds", projectId, alpha, ""] }]);
+    await edit(leader, "open again", [{ fn: "setItemPhase", args: ["$cfg", "$ds", projectId, alpha, ""] }]);
     expect(item(await plan(), alpha)?.parentId ?? null).toBeNull();
+  });
+
+  it("a phase that does not cover the workstream's start cannot be picked", async () => {
+    const r = await edit(leader, "Added: Launch", [{ fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "phase", "Launch", thisWeek + 20, thisWeek + 21] }]);
+    const launch = (r.json as Plan).project.plan.items.find((i) => i.name === "Launch")!.id;
+    await edit(leader, "x", [{ fn: "setItemPhase", args: ["$cfg", "$ds", projectId, alpha, launch] }]);
+    expect(item(await plan(), alpha)?.parentId ?? null).toBeNull();
+    await edit(leader, "Removed: Launch", [{ fn: "deletePlanItem", args: ["$cfg", "$ds", projectId, launch] }]);
   });
 
   it("removing a workstream takes its drafts and deliverables; their tasks go back to Not in the plan yet; Undo brings it back", async () => {
@@ -237,8 +275,8 @@ describe("workstreams: order, phase link and remove", () => {
     const draft = micros(add.json as Plan).find((m) => m.title === "Onboarding sketched")!;
     expect(draft.status).toBe("proposed");
     await edit(leader, "placed", [{ fn: "placeTask", args: ["$cfg", "$ds", draftTask, draft.id] }]);
-    const label = "Removed: Alpha · its task is back in Not in the plan yet";
-    const r = await edit(leader, label, [{ fn: "deletePlanItem", args: ["$ds", projectId, alpha] }]);
+    const label = "Removed: Alpha · its open task is back in Not in the plan yet";
+    const r = await edit(leader, label, [{ fn: "deletePlanItem", args: ["$cfg", "$ds", projectId, alpha] }]);
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     // Words a header cannot carry as they are (·, ’) go encoded, so the Undo message reads exactly as sent.
     expect(r.headers.get("x-undo-label-enc")).toBe("1");
@@ -261,13 +299,13 @@ describe("workstreams: order, phase link and remove", () => {
     const before = await plan();
     const words = acts(before).find((i) => micros(before).some((m) => m.commitments.length && (before.project.deliverables.find((d) => d.micros.includes(m))?.activityId === i.id)))!;
     expect(words).toBeTruthy();
-    await edit(leader, "Removed", [{ fn: "deletePlanItem", args: ["$ds", projectId, words.id] }]);
+    await edit(leader, "Removed", [{ fn: "deletePlanItem", args: ["$cfg", "$ds", projectId, words.id] }]);
     expect(item(await plan(), words.id)?.name).toBe(words.name);
   });
 
   it("a bar drawn for the first time stretches to cover work already on its row", async () => {
     // A workstream with no bar yet, and a micro achievement put on it for this week (as a drop from Not in the plan yet does).
-    const add = await edit(leader, "Added: Gamma", [{ fn: "addPlanItem", args: ["$ds", projectId, "activity", "Gamma", null, null] }]);
+    const add = await edit(leader, "Added: Gamma", [{ fn: "addPlanItem", args: ["$cfg", "$ds", projectId, "activity", "Gamma", null, null] }]);
     const gamma = acts(add.json as Plan).find((i) => i.name === "Gamma")!.id;
     await edit(leader, "work", [{ fn: "addMicroInCell", args: ["$cfg", "$ds", projectId, gamma, thisWeek, "Gamma kicked off", null, {}] }]);
     // Drawn over three weeks that have passed: it still reaches this week, and that is its plan (so it is not late).
@@ -283,6 +321,16 @@ describe("workstreams: order, phase link and remove", () => {
     const r = await edit(leader, "early", [{ fn: "addMicroInCell", args: ["$cfg", "$ds", projectId, beta, thisWeek, "Beta started early", null, {}] }]);
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect((item(r.json as Plan, beta) as unknown as { start: number }).start).toBe(thisWeek);
+  });
+
+  it("a delivered deliverable keeps its date", async () => {
+    const p = await plan();
+    const d = p.project.deliverables.find((x) => x.activityId === beta) ?? p.project.deliverables[0];
+    await edit(leader, "delivered", [{ fn: "markDelivered", args: ["$cfg", "$ds", d.id, true] }]);
+    const was = (await plan()).project.deliverables.find((x) => x.id === d.id) as unknown as { baseline: string };
+    await edit(leader, "moved", [{ fn: "setDeliverableDate", args: ["$cfg", "$ds", d.id, addDays(was.baseline, 14)] }]);
+    expect(((await plan()).project.deliverables.find((x) => x.id === d.id) as unknown as { baseline: string }).baseline).toBe(was.baseline);
+    await edit(leader, "undelivered", [{ fn: "markDelivered", args: ["$cfg", "$ds", d.id, false] }]);
   });
 
   it("a Viewer cannot change the order, the link or remove", async () => {

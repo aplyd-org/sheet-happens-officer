@@ -1,5 +1,5 @@
 import type { Comparator, Config, HealthKey, SignalDef, StatusCategory } from './types';
-import { addDays, addWorkingDays, dayOfWeek, diffDays, workingDays } from './dates';
+import { addDays, addWorkingDays, dayOfWeek, diffDays, lastWorkingDay, workingDays } from './dates';
 import type { Blocker, Commitment, Dataset, Deliverable, Micro, PlanItem, Project, Task } from './model';
 
 // Calculation engines. Every limit comes from the configuration, and every
@@ -135,19 +135,6 @@ const isDone = (cfg: Config, t: Task) => category(cfg, 'task', t.status) === 'do
 /** The latest week whose update was due, when looking from week w. */
 export const updateWeek = (ds: Dataset, w: number) => ds.checkinWeek - (ds.current - w);
 
-/**
- * Facts, not forecasts (the timeline). While on, lateness is only what has happened: a workstream is late once its
- * planned end has passed and its work is not finished; a deliverable once its date has passed and it is not delivered.
- * Nothing is pushed by earlier work and nothing is predicted. Off the timeline the forecasts stay.
- * Every computation here is synchronous, so the switch is set around one call and put back after it.
- */
-let FACTS = false;
-export function withFacts<T>(on: boolean, fn: () => T): T {
-  const was = FACTS;
-  FACTS = on;
-  try { return fn(); } finally { FACTS = was; }
-}
-
 export type ActivityRoll = {
   /** counts of micro achievements on the row (every one listed when it opens; dropped ones counted apart) */
   doneN: number; totalN: number; droppedN: number;
@@ -155,22 +142,18 @@ export type ActivityRoll = {
   done: number;
   total: number;
   fill: number;
-  pace: number;
   plannedEnd: string | null;
-  expectedEnd: string | null;
-  /** working days late in total, including any push from the work before it */
+  /** working days late, as a fact: the row's planned end has passed with micro achievements still open (0 otherwise) */
   late: number;
-  /** working days late from this row's own pace alone */
+  /** the same as late (kept apart from a deliverable's own lateness) */
   ownLate: number;
-  /** when the delay comes from earlier work: the row that causes it */
-  pushedBy?: PlanItem;
   band: HealthKey | 'none';
 };
-export type PlanRoll = { activities: Map<string, ActivityRoll>; phases: Map<string, HealthKey | 'none'> };
+export type PlanRoll = { activities: Map<string, ActivityRoll> };
 
 /**
- * What the plan screen shows: counts and fill are live; judgments (expected end, days late, pushes, colours) come from
- * the project as of its last weekly update, so they move only when an update is sent.
+ * What the plan screen shows: counts and fill are live; lateness comes from the project as of its last weekly update,
+ * so it moves only when an update is sent.
  */
 export function planView(cfg: Config, ds: Dataset, live: Project, published: Project | undefined, w: number): PlanRoll {
   const now = planRollup(cfg, ds, live, w);
@@ -181,76 +164,48 @@ export function planView(cfg: Config, ds: Dataset, live: Project, published: Pro
     const h = held.activities.get(id);
     activities.set(id, h ? { ...h, item: r.item, doneN: r.doneN, totalN: r.totalN, droppedN: r.droppedN, fill: r.fill } : r);
   }
-  return { activities, phases: held.phases, preview: now } as PlanRoll & { preview: PlanRoll };
+  return { activities };
 }
 
 const barLevels = (cfg: Config) => new Set(cfg.levels.filter((l) => l.shape === 'bar').map((l) => l.key));
-const bandLevels = (cfg: Config) => new Set(cfg.levels.filter((l) => l.shape === 'band').map((l) => l.key));
 
 /**
- * How the plan is going at week w: each activity bar fills as its micro achievements are done; its expected end
- * comes from its own pace; a late activity pushes the ones that start after it. A phase shows its worst activity.
+ * How each workstream is going at week w, as facts (nothing predicted, nothing pushed by other work). Its bar fills as
+ * its micro achievements are done. It is late once its planned end has passed with work still open, by the working
+ * days since; once all is done, by how long after its planned end the last was done. A row with nothing owed (empty,
+ * or only dropped work) is never late. Counts are live; lateness holds to week w's update.
  */
 export function planRollup(cfg: Config, ds: Dataset, p: Project, w: number): PlanRoll {
   const cw = updateWeek(ds, w);
   const asOf = addDays(ds.today, -7 * (ds.current - w));
-  const fri = (k: number) => addDays(ds.weeks[Math.min(Math.max(k, 0), ds.weeks.length - 1)].start, 4);
   const slipDef = cfg.signals.find((s) => s.kind === 'deliverable_slip');
   const bars = barLevels(cfg);
-  const acts = p.plan.items.filter((x) => bars.has(x.level));
+  const weekEnd = (k: number) => lastWorkingDay(ds.weeks[Math.min(Math.max(k, 0), ds.weeks.length - 1)].start);
   const out = new Map<string, ActivityRoll>();
-  const visit = (it: PlanItem, depth = 0): ActivityRoll => {
-    const have = out.get(it.id);
-    if (have) return have;
+  for (const it of p.plan.items.filter((x) => bars.has(x.level))) {
+    const all = micros(p).filter((m) => m.activityId === it.id);
     // Dropped work is no longer owed, so it does not keep the row open.
-    const ms = micros(p).filter((m) => m.activityId === it.id && category(cfg, 'commitment', m.status) !== 'dropped');
+    const ms = all.filter((m) => category(cfg, 'commitment', m.status) !== 'dropped');
     const total = ms.reduce((s, m) => s + m.weight, 0);
     const done = ms.filter((m) => m.achievedWeek !== null && m.achievedWeek <= cw).reduce((s, m) => s + m.weight, 0);
-    const from = Math.max(it.start ?? cw, cw - 3);
-    const recent = ms.filter((m) => m.achievedWeek !== null && m.achievedWeek >= from && m.achievedWeek <= cw).reduce((s, m) => s + m.weight, 0);
-    const pace = recent / Math.max(1, cw - from + 1);
     const pEnd = it.plannedEnd ?? it.end;
-    const plannedEnd = pEnd === null || pEnd === undefined ? null : fri(pEnd);
-    const before = it.after && depth < 20 ? acts.find((x) => x.id === it.after) : undefined;
-    const prev = before ? visit(before, depth + 1) : undefined;
-    const pushed = FACTS ? 0 : prev?.late ?? 0;
-    const finished = total > 0 && done >= total;
-    // Its own pace first; then the push from the work it starts after.
-    let ownEnd: string | null = plannedEnd;
-    if (FACTS) ownEnd = plannedEnd && !finished && plannedEnd < asOf ? asOf : plannedEnd;
-    else if (plannedEnd && !finished && (it.start ?? Infinity) <= cw && total > 0)
-      ownEnd = pace > 0 ? addWorkingDays(asOf, Math.ceil(((total - done) / pace) * 5)) : null;
-    if (plannedEnd && finished) ownEnd = fri(Math.max(...ms.map((m) => m.achievedWeek ?? cw)));
-    const ownLate = plannedEnd ? Math.max(0, workingDays(ownEnd ?? asOf, plannedEnd)) : 0;
-    const late = finished ? ownLate : Math.max(ownLate, pushed);
-    const expectedEnd = FACTS || !plannedEnd ? null : late === ownLate ? ownEnd : addWorkingDays(plannedEnd, late);
-    const pushedBy = !finished && pushed > ownLate && prev ? (prev.pushedBy ?? prev.item) : undefined;
-    // Colour follows the warning sign: only a row's own lateness past the limit colours it. A push from the work
-    // before it is shown in words, since the delay is counted once, at its cause.
-    const b = finished ? 'green' : slipDef && plannedEnd ? band(slipDef, ownLate) : 'none';
-    const all = micros(p).filter((m) => m.activityId === it.id);
-    // Counts and fill are live: anything marked done shows at once. Judgments (expected end, days late) hold to the last update.
+    const plannedEnd = pEnd === null || pEnd === undefined ? null : weekEnd(pEnd);
+    const owed = total > 0;
+    const finished = owed && done >= total;
+    const endedOn = finished ? weekEnd(Math.max(...ms.map((m) => m.achievedWeek ?? cw))) : asOf;
+    const late = owed && plannedEnd ? Math.max(0, workingDays(endedOn, plannedEnd)) : 0;
+    // Colour means late now: an unfinished row past the warning limit. Finished, it is green; with nothing owed, plain.
+    const b: HealthKey | 'none' = !owed ? 'none' : finished ? 'green' : slipDef && plannedEnd ? band(slipDef, late) : 'none';
+    // Counts and fill are live: anything marked done shows at once.
     const isDoneNow = (m: Micro) => category(cfg, 'commitment', m.status) === 'done';
     const liveDone = ms.filter(isDoneNow).reduce((s, m) => s + m.weight, 0);
-    const r: ActivityRoll = { doneN: all.filter(isDoneNow).length, totalN: all.length, droppedN: all.length - ms.length, item: it, done, total, fill: total ? liveDone / total : 0, pace, plannedEnd, expectedEnd, late, ownLate, pushedBy, band: b };
-    out.set(it.id, r);
-    return r;
-  };
-  for (const a of acts) visit(a);
-  const phases = new Map<string, HealthKey | 'none'>();
-  const phaseItems = p.plan.items.filter((x) => bandLevels(cfg).has(x.level));
-  for (const ph of phaseItems) {
-    // Phases may run side by side: a workstream belongs to the phase it is linked to. One with no link counts only
-    // where exactly one phase covers its first week (never "the" phase at a date when several overlap).
-    const kids = [...out.values()].filter((r) => r.item.parentId === ph.id || (!r.item.parentId && phaseOfStart(phaseItems, r.item.start) === ph.id));
-    const worst = kids.reduce<HealthKey | 'none'>((acc, r) => (rank(cfg, r.band) > rank(cfg, acc) ? r.band : acc), 'none');
-    phases.set(ph.id, worst);
+    out.set(it.id, { doneN: ms.filter(isDoneNow).length, totalN: ms.length, droppedN: all.length - ms.length, item: it, done, total, fill: total ? liveDone / total : 0, plannedEnd, late, ownLate: late, band: b });
   }
-  return { activities: out, phases };
+  return { activities: out };
 }
 
 /** Expected finish dates from delivery pace: share still to do ÷ share done per week over the last 4 weeks. */
-export function expectedFor(cfg: Config, ds: Dataset, p: Project, w: number): Map<string, Expected> {
+export function expectedFor(_cfg: Config, ds: Dataset, p: Project, w: number): Map<string, Expected> {
   const cw = updateWeek(ds, w);
   const asOf = addDays(ds.today, -7 * (ds.current - w));
   const from = Math.max(p.startWeek, cw - 3);
@@ -259,8 +214,6 @@ export function expectedFor(cfg: Config, ds: Dataset, p: Project, w: number): Ma
   for (const x of micros(p)) if (x.achievedWeek !== null && x.achievedWeek >= from && x.achievedWeek <= cw) doneShares += x.weight;
   const pace = doneShares / weeksIn;
   const out = new Map<string, Expected>();
-  let cumulative = 0;
-  let shift = 0; // slip carried into deliverables that have not started yet
   const ordered = [...p.deliverables].sort((a, b) => a.baseline.localeCompare(b.baseline));
   for (const d of ordered) {
     const total = d.micros.reduce((s, x) => s + x.weight, 0) || 1;
@@ -270,39 +223,8 @@ export function expectedFor(cfg: Config, ds: Dataset, p: Project, w: number): Ma
       out.set(d.id, { date: d.deliveredOn, remaining: 0, pace, late: Math.max(0, workingDays(d.deliveredOn, dueOf(d))), done, total });
       continue;
     }
-    let date: string | null = null;
-    if (FACTS) {
-      // Late only once its date has passed and it is not delivered; no expected date.
-      out.set(d.id, { date: null, remaining, pace, late: dueOf(d) < asOf ? Math.max(0, workingDays(asOf, dueOf(d))) : 0, done, total });
-      continue;
-    }
-    if (d.startDate > asOf) {
-      // Not started: it moves by the slip of the work ahead of it.
-      date = addWorkingDays(d.baseline, shift);
-    } else {
-      cumulative += remaining;
-      if (remaining === 0) date = asOf;
-      else if (pace > 0) {
-        date = addWorkingDays(asOf, Math.ceil((cumulative / pace) * 5));
-        if (dayOfWeek(date) === 0 || dayOfWeek(date) === 6) date = addWorkingDays(date, 1);
-      }
-    }
-    const late = date ? Math.max(0, workingDays(date, dueOf(d))) : Math.max(0, workingDays(asOf, dueOf(d)));
-    shift = Math.max(shift, late);
-    out.set(d.id, { date, remaining, pace, late, done, total });
-  }
-  // With a plan, a deliverable on an activity row moves with that row (a forecast: not on the timeline).
-  if (p.plan?.items.length && !FACTS) {
-    const roll = planRollup(cfg, ds, p, w);
-    for (const d of p.deliverables) {
-      const r = d.activityId ? roll.activities.get(d.activityId) : undefined;
-      const e = out.get(d.id);
-      if (!r || !e || (d.deliveredOn && d.deliveredOn <= asOf)) continue;
-      const date = r.expectedEnd === null ? null : addWorkingDays(d.baseline, r.late);
-      // The row's lateness, plus the deliverable's own move from its planned date (↔) once that date is fixed.
-      const own = d.agreedDate ? Math.max(0, workingDays(addWorkingDays(d.baseline, r.late), dueOf(d))) : r.late;
-      out.set(d.id, { ...e, date, late: Math.max(r.late, own), pace: r.pace });
-    }
+    // Late only once its date has passed and it is not delivered; no expected date (facts, not forecasts).
+    out.set(d.id, { date: null, remaining, pace, late: dueOf(d) < asOf ? Math.max(0, workingDays(asOf, dueOf(d))) : 0, done, total });
   }
   return out;
 }
@@ -336,7 +258,7 @@ function signal(cfg: Config, ds: Dataset, p: Project, def: SignalDef, w: number,
         for (const a of roll.activities.values()) if (a.fill < 1 && a.plannedEnd && (!cause || a.ownLate > cause.ownLate)) cause = a;
         if (cause) {
           const d = p.deliverables.filter((x) => x.activityId === cause!.item.id && !(x.deliveredOn && x.deliveredOn <= at)).sort((a, b) => a.baseline.localeCompare(b.baseline))[0];
-          return r(cause.ownLate, { deliverable: d?.title ?? cause.item.name, planned: cause.plannedEnd ?? '—', expected: cause.expectedEnd ?? '—' },
+          return r(cause.ownLate, { deliverable: d?.title ?? cause.item.name, planned: cause.plannedEnd ?? '—', expected: '—' },
             d ? [{ kind: 'deliverable', id: d.id }] : []);
         }
       }
@@ -579,25 +501,16 @@ export function noProof(ds: Dataset, projects: Project[]): Ref[] {
   return out;
 }
 
-/** The one phase covering a week, or none when no phase or several (side by side) cover it. */
-export function phaseOfStart(phases: { id: string; start: number | null; end: number | null }[], w: number | null) {
-  if (w === null) return null;
-  const cover = phases.filter((ph) => ph.start !== null && ph.end !== null && ph.start <= w && w <= ph.end);
-  return cover.length === 1 ? cover[0].id : null;
-}
-
 /**
  * How late a project is now, as a fact (the timeline's one definition): its most late unfinished workstream or overdue
  * undelivered deliverable, in working days. Used for "running late", the dot before a project and its thin bar.
  */
 export function lateNow(cfg: Config, ds: Dataset, p: Project): { days: number; band: HealthKey } {
-  return withFacts(true, () => {
-    const roll = planRollup(cfg, ds, p, ds.current);
-    let days = 0;
-    for (const a of roll.activities.values()) if (a.fill < 1 && a.totalN > 0) days = Math.max(days, a.ownLate);
-    for (const d of p.deliverables) if (!d.deliveredOn && dueOf(d) < ds.today) days = Math.max(days, workingDays(ds.today, dueOf(d)));
-    const slip = cfg.signals.find((x) => x.kind === 'deliverable_slip');
-    const b = slip ? band(slip, days) : 'none';
-    return { days, band: b === 'red' || b === 'amber' ? b : 'green' };
-  });
+  const roll = planRollup(cfg, ds, p, ds.current);
+  let days = 0;
+  for (const a of roll.activities.values()) if (a.fill < 1) days = Math.max(days, a.ownLate);
+  for (const d of p.deliverables) if (!d.deliveredOn && dueOf(d) < ds.today) days = Math.max(days, workingDays(ds.today, dueOf(d)));
+  const slip = cfg.signals.find((x) => x.kind === 'deliverable_slip');
+  const b = slip ? band(slip, days) : 'none';
+  return { days, band: b === 'red' || b === 'amber' ? b : 'green' };
 }

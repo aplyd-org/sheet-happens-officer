@@ -16,7 +16,7 @@ import { lastWorkingDay } from "@/lib/timeline/dates";
 import { statusKey } from "@/lib/timeline/generate";
 import type { Commitment, Dataset, Deliverable, Micro, PlanItem, Project, Task } from "@/lib/timeline/model";
 import {
-  CFG, CFG_ARG, DS_ARG, PLAN_OPS, buildDs, fitSpan, reindex, weekIndexOf, weekStartOf, type Op, type PlanData, type TaskMeta,
+  CFG, CFG_ARG, DS_ARG, PLAN_OPS, buildDs, fitSpan, isWeek, reindex, weekIndexOf, weekStartOf, type Op, type PlanData, type TaskMeta,
 } from "@/lib/timeline/calendar";
 
 const cfg = CFG;
@@ -137,6 +137,8 @@ async function load(client: Tx, user: Actor, projectId: string, access?: Access)
     viewer: { id: user.id, role: a.role, canEdit: a.role !== "VIEWER" && !a.project.archivedAt },
   };
   const ds = buildDs(cfg, data);
+  // Read as the cover rule says, every time, even when saved before the rule: what is shown never differs from it.
+  M.coverWork(cfg, ds, projectId);
   fitSpan(project, ds.current);
   return { data, ds, access: a };
 }
@@ -273,9 +275,34 @@ export async function getPlan(user: Actor, projectId: string): Promise<PlanData>
 
 const resolveArgs = (args: unknown[], ds: Dataset) => args.map((a) => (a === CFG_ARG ? cfg : a === DS_ARG ? ds : a));
 
+/**
+ * Where each change carries weeks and names (argument positions, counting the configuration and dataset). A week must be
+ * a whole week inside the calendar; a name must be filled in and no longer than settings allow.
+ */
+const WEEK_ARGS: Record<string, { at: number[]; nullable?: boolean }> = {
+  setItemWeeks: { at: [4, 5] }, addPlanItem: { at: [5, 6], nullable: true }, addMicroInCell: { at: [4] }, moveMicroWeekStretch: { at: [3] },
+  setMicroWeek: { at: [3] }, moveDeliverable: { at: [3] }, setOutcome: { at: [3] }, addMicro: { at: [4] },
+};
+const NAME_ARGS: Record<string, number> = { addPlanItem: 4, renamePlanItem: 3, renameItem: 2, addMicroInCell: 5, placeDeliverable: 5, addMicro: 3 };
+const bad = (msg: string) => new ApiError(400, msg);
+function checkArgs(op: Op) {
+  const w = WEEK_ARGS[op.fn];
+  if (w) for (const i of w.at) { const v = op.args[i]; if (!(isWeek(v) || (w.nullable && v === null))) throw bad("That date is outside the calendar."); }
+  if (op.fn === "placeDeliverable" && typeof op.args[4] === "number" && !isWeek(op.args[4])) throw bad("That date is outside the calendar.");
+  const n = NAME_ARGS[op.fn];
+  if (n !== undefined) {
+    const v = op.args[n];
+    if (typeof v !== "string" || !v.trim()) throw bad("A name is needed.");
+    if (v.trim().length > cfg.views.timeline.nameMax) throw bad(`A name can be at most ${cfg.views.timeline.nameMax} characters.`);
+  }
+  if (op.fn === "movePlanItem" && op.args[3] !== -1 && op.args[3] !== 1) throw bad("That change could not be read.");
+  for (const a of op.args) if (typeof a === "number" && !Number.isFinite(a)) throw bad("That change could not be read.");
+}
+
 /** Check what one engine call may touch before it runs. */
 function guard(op: Op, ds: Dataset, projectId: string) {
   if (!op || typeof op.fn !== "string" || !PLAN_OPS.has(op.fn) || !Array.isArray(op.args)) throw new ApiError(400, "That change is not allowed here.");
+  checkArgs(op);
   const ids = op.args.filter((a): a is string => typeof a === "string" && a !== CFG_ARG && a !== DS_ARG);
   if ((op.fn === "renameItem" || op.fn === "setOwner") && (ids[0] === projectId || ds.task.has(ids[0] ?? ""))) {
     throw new ApiError(400, "Change a task's name or owner on the task itself.");
@@ -287,12 +314,19 @@ function guard(op: Op, ds: Dataset, projectId: string) {
   return fn as (...a: unknown[]) => unknown;
 }
 
-type EditBody = { label: string; seed: string; ops: Op[] };
+/**
+ * One change as sent: its words (for Undo and Activity), the seed its new ids come from, its engine calls, the plan
+ * version it was made on, and whether it was made in Edit plan.
+ */
+type EditBody = { label: string; seed: string; ops: Op[]; version: number; mode: "track" | "plan" };
+export const MAX_OPS = 50;
 const editBodyOk = (b: unknown): b is EditBody => {
   const x = b as Partial<EditBody> | null;
   return !!x && typeof x.label === "string" && x.label.length <= 500 && typeof x.seed === "string" && /^[a-z0-9]{4,40}$/.test(x.seed)
-    && Array.isArray(x.ops) && x.ops.length > 0 && x.ops.length <= 50;
+    && Array.isArray(x.ops) && x.ops.length > 0 && x.ops.length <= MAX_OPS && Number.isInteger(x.version) && (x.mode === "track" || x.mode === "plan");
 };
+/** Said when the plan changed after the screen last had it: the change is not replayed on a plan it was not made on. */
+export const STALE_PLAN = "This plan was changed a moment ago (by someone else or in another tab). It is shown again as it is now: please make your change again.";
 
 /** Check the caller may change this project's plan, before the body is read (APL-2651). */
 export async function checkPlanWrite(user: Actor, projectId: string) {
@@ -310,6 +344,7 @@ export async function editPlan(user: Actor, projectId: string, body: unknown): P
     const a = await projectAccess(user, projectId, { write: true, tx });
     requireWrite(a);
     const { data, ds } = await load(tx, user, projectId, a);
+    if (body.version !== data.version) throw new ApiError(409, STALE_PLAN, { code: "stale_plan" });
     const p = data.project;
     // Rows keep the place they are shown in: the order as shown is saved with the change (as the tracker does).
     const before = structuredClone(p);
@@ -321,6 +356,10 @@ export async function editPlan(user: Actor, projectId: string, body: unknown): P
         guard(op, ds, projectId)(...resolveArgs(op.args, ds));
         reindex(ds);
       }
+      // The same settling step the screen ran: every rule that must hold after any change (see M.settle).
+      M.settle(cfg, ds, projectId, body.mode);
+      reindex(ds);
+      fitSpan(p, ds.current);
     } finally { M.seedIds(null); }
     // A change that changed nothing saves nothing, not even the order.
     if (same(frozen, p)) return;

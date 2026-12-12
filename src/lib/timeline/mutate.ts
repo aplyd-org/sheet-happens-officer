@@ -1,10 +1,32 @@
 import type { Config } from './types';
-import { addDays, isWorkingDay, lastWorkingDay, parse, workingDaysOfWeek } from './dates';
+import { addDays, isDay, isWorkingDay, lastWorkingDay, parse, workingDaysOfWeek } from './dates';
 import { planFromTemplate, planLevels, statusKey } from './generate';
 import type { Commitment, Dataset, Deliverable, Micro, PlanItem, Project, Task } from './model';
 
 // In-memory edits. Each takes what the screen already knows (project, week,
 // deliverable) so the person only types a title or taps a choice.
+
+// ───────────── one rule, one place ─────────────
+
+/** A week kept inside the calendar. */
+const inCal = (ds: Dataset, w: number) => Math.min(ds.weeks.length - 1, Math.max(0, w));
+/** The last working day of a week (working days from settings): where a week's work and its deliverables are due. */
+export const endOfWeek = (ds: Dataset, w: number) => lastWorkingDay(ds.weeks[inCal(ds, w)].start);
+/** The week a day falls in (kept inside the calendar). */
+export function weekOfDate(ds: Dataset, iso: string) {
+  const i = ds.weeks.findIndex((w) => w.start <= iso && iso <= w.end);
+  return i >= 0 ? i : iso < ds.weeks[0].start ? 0 : ds.weeks.length - 1;
+}
+/** Where a deliverable sits: the day it was delivered once delivered (a fact), else its planned date. */
+/** Is a day on the calendar (its first week to its last)? */
+const onCalendar = (ds: Dataset, iso: string) => iso >= ds.weeks[0].start && iso <= ds.weeks[ds.weeks.length - 1].end;
+export const deliverableDay = (d: Deliverable) => d.deliveredOn ?? d.baseline;
+export const deliverableWeek = (ds: Dataset, d: Deliverable) => weekOfDate(ds, deliverableDay(d));
+const isDropped = (cfg: Config, m: Micro) => cfg.statuses.commitment.find((x) => x.key === m.status)?.category === 'dropped';
+/** Is this level drawn as a band (phases)? Bands are plain periods: no planned dates, no lateness. */
+export const isBandLevel = (cfg: Config, level: string) => cfg.levels.find((l) => l.key === level)?.shape === 'band';
+/** A day not already past: the week's last working day, or today when that day is over. */
+const notPastEnd = (ds: Dataset, iso: string) => (iso >= ds.today ? iso : endOfWeek(ds, ds.current) >= ds.today ? endOfWeek(ds, ds.current) : ds.today);
 
 /**
  * Promises make themselves: this week is always promised, and at the end of this week's weekly update day (the day
@@ -322,33 +344,34 @@ export function tidyPostponements(cfg: Config, ds: Dataset) {
   return n;
 }
 
-/** How a workstream would stretch to hold work in a week: its new start or end, or null when the week is inside its bar. */
-export function stretchFor(ds: Dataset, projectId: string, activityId: string, week: number): { side: 'start' | 'end'; week: number } | null {
-  const it = ds.project.get(projectId)?.plan.items.find((x) => x.id === activityId);
-  if (!it || it.start === null || it.end === null) return null;
-  return week < it.start ? { side: 'start', week } : week > it.end ? { side: 'end', week } : null;
-}
 
 /**
  * Move a micro achievement to a week (see moveMicroWeek). Outside its workstream's bar the bar stretches to cover it, in
  * the same edit, moving nothing else on it (as a hand stretch does), unless settings say a move stops at the bar's edge
  * (lockRules.outsideBar = 'refuse').
  */
+/**
+ * THE weeks a micro achievement may be moved to (the screen holds a drag inside them and says why; the move refuses the
+ * rest): from this week to the calendar's end; inside its workstream's bar too when settings say a move stops at the bar
+ * (bar is then that workstream). Otherwise the bar stretches to cover it (in settle).
+ */
+export function microWeeks(cfg: Config, ds: Dataset, m: Micro): { lo: number; hi: number; bar: PlanItem | null } {
+  const it = m.activityId ? ds.project.get(m.projectId)?.plan.items.find((x) => x.id === m.activityId) : undefined;
+  const bar = (cfg.lockRules?.outsideBar ?? 'stretch') === 'refuse' && it && it.start !== null && it.end !== null ? it : null;
+  return { lo: Math.max(ds.current, bar ? bar.start! : 0), hi: Math.min(ds.weeks.length - 1, bar ? bar.end! : ds.weeks.length - 1), bar };
+}
 export function moveMicroWeekStretch(cfg: Config, ds: Dataset, microId: string, week: number, mode: MoveMode = 'track') {
   const m = ds.micro.get(microId);
   if (!m) return;
+  const r = microWeeks(cfg, ds, m);
+  if (week < r.lo || week > r.hi) return;
   moveMicroWeek(cfg, ds, microId, week, mode);
-  if (!m.activityId || microWeek(m) !== week || (cfg.lockRules?.outsideBar ?? 'stretch') === 'refuse') return;
-  const st = stretchFor(ds, m.projectId, m.activityId, week);
-  const it = ds.project.get(m.projectId)?.plan.items.find((x) => x.id === m.activityId);
-  if (!st || !it || it.start === null || it.end === null) return;
-  setItemWeeks(cfg, ds, m.projectId, it.id, st.side === 'start' ? week : it.start, st.side === 'end' ? week : it.end, { mode: 'resize', plan: mode === 'plan' });
 }
 
 /** A task's due day (inside its micro achievement's week). */
 export function setTaskDue(ds: Dataset, taskId: string, date: string) {
   const t = ds.task.get(taskId)?.task;
-  if (t && date) t.dueDate = date;
+  if (t && isDay(date) && onCalendar(ds, date)) t.dueDate = date;
 }
 
 /**
@@ -537,7 +560,7 @@ export function createProject(cfg: Config, ds: Dataset, a: { name: string; portf
   if (!a.name.trim()) return null;
   const id = uid('p');
   const start = Math.min(Math.max(0, a.startWeek ?? ds.current), ds.weeks.length - 20);
-  const friday = (w: number) => addDays(ds.weeks[Math.min(w, ds.weeks.length - 1)].start, 4);
+  const friday = (w: number) => endOfWeek(ds, w);
   const members = a.leadId ? [{ personId: a.leadId, role: cfg.labels.lead_role ?? '', planned: {} as Record<number, number>, actual: {} as Record<number, number> }] : [];
   const p: Project = {
     id, name: a.name.trim(), client: '', type: '', portfolio: a.portfolio, leadId: a.leadId, custom: { ...(a.custom ?? {}) },
@@ -561,7 +584,7 @@ export function applyTemplate(cfg: Config, ds: Dataset, projectId: string, templ
   const first = startWeek ?? (ds.today > updateDayOf(cfg, ds) ? ds.current + 1 : ds.current);
   const start = Math.min(Math.max(0, first), ds.weeks.length - 20);
   const weeks = tpl.durationWeeks;
-  const friday = (w: number) => addDays(ds.weeks[Math.min(w, ds.weeks.length - 1)].start, 4);
+  const friday = (w: number) => endOfWeek(ds, w);
   for (const m of p.members) for (let w = start; w < start + weeks; w++) if (m.personId === p.leadId) m.planned[w] = cfg.utilization.newLeadPct;
   const deliverables: Deliverable[] = tpl.deliverables.map((td, di) => {
     const did = `${id}-d${di + 1}`;
@@ -581,7 +604,7 @@ export function applyTemplate(cfg: Config, ds: Dataset, projectId: string, templ
   p.deliverables = deliverables;
   p.plan = planFromTemplate(cfg, tpl, id, start, deliverables, false);
   // Drawn now: planned dates follow until the end of the next weekly update day. Phases take the colours in order.
-  for (const it of p.plan.items) if (it.start !== null && it.end !== null) { it.plannedStart = it.start; it.plannedEnd = it.end; it.drawnOn = ds.today; }
+  for (const it of p.plan.items) if (it.start !== null && it.end !== null && !isBandLevel(cfg, it.level)) { it.plannedStart = it.start; it.plannedEnd = it.end; it.drawnOn = ds.today; }
   const bandKeys = new Set(cfg.levels.filter((l) => l.shape === 'band').map((l) => l.key));
   p.plan.items.filter((it) => bandKeys.has(it.level)).forEach((it, i) => { if (cfg.phaseColors?.length) it.color = cfg.phaseColors[i % cfg.phaseColors.length].key; });
   p.type = tpl.key;
@@ -606,27 +629,52 @@ export function removeProject(ds: Dataset, projectId: string) {
   ds.projects = ds.projects.filter((x) => x.id !== projectId);
 }
 
-/** The project runs from its first drawn week to its last: an empty project takes its dates from the first bar drawn. */
-function fitProjectSpan(ds: Dataset, p: Project) {
-  const dated = p.plan.items.filter((i) => i.start !== null && i.end !== null);
-  if (!dated.length) return;
-  const a = Math.min(...dated.map((i) => i.start!)), b = Math.max(...dated.map((i) => i.end!));
-  if (dated.length === 1 || a < p.startWeek) { p.startWeek = a; p.startDate = ds.weeks[a].start; }
-  if (b > p.endWeek) { p.endWeek = b; p.endDate = addDays(ds.weeks[Math.min(b, ds.weeks.length - 1)].start, 4); }
-}
-
 // ───────────── the plan ─────────────
 
-/** Add a band or bar item (phase, activity, or an admin-added level) by typing its name. */
-export function addPlanItem(ds: Dataset, projectId: string, level: string, name: string, start: number | null = null, end: number | null = null, parentId?: string) {
+/**
+ * THE reader for dates typed or pasted on an add line (phases and workstreams alike), as weeks: a date written
+ * 2027-01-15, 15/01/2027 (day first) or 15 Jan 2027. One date = that week only; none, or one that cannot be read or is
+ * off the calendar = no dates (the row is added without a bar).
+ */
+export function typedWeeks(ds: Dataset, from?: string, to?: string): { a: number | null; b: number | null } {
+  const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const read = (v?: string): number | null => {
+    const x = v?.trim() ?? '';
+    let k: RegExpExecArray | null;
+    let ymd: [number, number, number] | null = null;
+    if ((k = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(x))) ymd = [+k[1], +k[2], +k[3]];
+    else if ((k = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(x))) ymd = [+k[3], +k[2], +k[1]];
+    else if ((k = /^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?,?\s+(\d{4})$/.exec(x)) && MON.includes(k[2].toLowerCase())) ymd = [+k[3], MON.indexOf(k[2].toLowerCase()) + 1, +k[1]];
+    if (!ymd) return null;
+    const iso = `${ymd[0]}-${String(ymd[1]).padStart(2, '0')}-${String(ymd[2]).padStart(2, '0')}`;
+    if (!isDay(iso)) return null;
+    const w = ds.weeks.findIndex((wk) => wk.start <= iso && iso <= wk.end);
+    return w >= 0 ? w : null;
+  };
+  const a = read(from), b = read(to);
+  if (a === null && b === null) return { a: null, b: null };
+  const x = a ?? b!, y = b ?? a!;
+  return { a: Math.min(x, y), b: Math.max(x, y) };
+}
+
+/**
+ * Add a band or bar row (phase, workstream, or a level added in settings) by typing its name. Dates are both given or
+ * both left out, earliest first. A bar gets planned dates the moment it is drawn (free to correct until the end of the
+ * next weekly update day); a band is a plain period and has none. A phase takes its colour here (addPhase).
+ */
+export function addPlanItem(cfg: Config, ds: Dataset, projectId: string, level: string, name: string, start: number | null = null, end: number | null = null) {
   const p = ds.project.get(projectId);
-  if (!p || !name.trim()) return null;
+  if (!p || !name.trim() || !cfg.levels.some((l) => l.key === level && (l.shape === 'band' || l.shape === 'bar'))) return null;
+  let a = start === null ? null : inCal(ds, start), b = end === null ? null : inCal(ds, end);
+  if (a === null || b === null) a = b = null;
+  else if (a > b) [a, b] = [b, a];
+  // A band without dates could never be drawn or removed: it starts this week, as long as settings say.
+  if (isBandLevel(cfg, level) && a === null) { a = ds.current; b = inCal(ds, ds.current + Math.max(1, cfg.views.timeline.newPhaseWeeks) - 1); }
   const id = uid(`${projectId}-i`);
-  const it: PlanItem = { id, level, name: name.trim(), start, end, parentId };
-  // Planned dates the moment it is drawn; free to correct until the end of the next weekly update day.
-  if (start !== null && end !== null) { it.plannedStart = start; it.plannedEnd = end; it.drawnOn = ds.today; }
+  const it: PlanItem = { id, level, name: name.trim(), start: a, end: b };
+  if (isBandLevel(cfg, level)) it.color = nextPhaseColor(cfg, p, level);
+  else if (a !== null && b !== null) { it.plannedStart = a; it.plannedEnd = b; it.drawnOn = ds.today; }
   p.plan.items.push(it);
-  fitProjectSpan(ds, p);
   return id;
 }
 
@@ -641,22 +689,21 @@ export function fixDay(cfg: Config, drawnOn: string) {
   return addDays(drawnOn, (cfg.cadence.checkinDay - day + 7) % 7);
 }
 const fixedSince = (cfg: Config, ds: Dataset, drawnOn: string | undefined) => !drawnOn || ds.today > fixDay(cfg, drawnOn);
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function itemFixed(cfg: Config, ds: Dataset, _p: Project, it: PlanItem) {
-  return fixedSince(cfg, ds, it.drawnOn);
+/** Are a bar's planned dates fixed? A band (phase) has no planned dates, so never. */
+export function itemFixed(cfg: Config, ds: Dataset, it: PlanItem) {
+  return !isBandLevel(cfg, it.level) && fixedSince(cfg, ds, it.drawnOn);
 }
 export function deliverableFixed(cfg: Config, ds: Dataset, d: Deliverable) {
   return fixedSince(cfg, ds, d.drawnOn);
 }
-const weekOfDate = (ds: Dataset, iso: string) => {
-  const i = ds.weeks.findIndex((w) => w.start <= iso && iso <= w.end);
-  return i >= 0 ? i : iso < ds.weeks[0].start ? 0 : ds.weeks.length - 1;
-};
-
-/** Tasks by aplyd: the weeks of the work on a row (its micro achievements not dropped, and its deliverables). */
+/**
+ * THE rule for what a bar covers: the weeks of the work on its row — every micro achievement not dropped (where it sits
+ * now) and every deliverable (delivered: the day it was delivered; else its date). Used by the first drawing and by
+ * settle after every change; nothing else decides it.
+ */
 export function rowWeeks(cfg: Config, ds: Dataset, p: Project, itemId: string): number[] {
-  const ms = p.deliverables.flatMap((d) => d.micros).filter((m) => m.activityId === itemId && cfg.statuses.commitment.find((x) => x.key === m.status)?.category !== 'dropped');
-  return [...ms.map((m) => anchorWeek(cfg, m) ?? m.targetWeek), ...p.deliverables.filter((d) => d.activityId === itemId).map((d) => weekOfDate(ds, d.baseline))];
+  const ms = p.deliverables.flatMap((d) => d.micros).filter((m) => m.activityId === itemId && !isDropped(cfg, m));
+  return [...ms.map((m) => anchorWeek(cfg, m) ?? m.targetWeek), ...p.deliverables.filter((d) => d.activityId === itemId).map((d) => deliverableWeek(ds, d))];
 }
 
 /** Where a micro achievement sits now: the week it was done, else the latest week it was promised for; null = not promised. */
@@ -687,7 +734,7 @@ export function moveLimits(cfg: Config, ds: Dataset, projectId: string, itemId: 
     byWeek.set(w, e);
   }
   for (const [w, e] of byWeek) pins.push({ w, why: e.promised ? { kind: 'promised', n: e.promised } : { kind: 'done', n: e.done } });
-  for (const d of p.deliverables) if (d.activityId === itemId && d.deliveredOn) pins.push({ w: weekOfDate(ds, d.baseline), why: { kind: 'delivered', name: d.title } });
+  for (const d of p.deliverables) if (d.activityId === itemId && d.deliveredOn) pins.push({ w: deliverableWeek(ds, d), why: { kind: 'delivered', name: d.title } });
   if (!pins.length) return out;
   const first = pins.reduce((a, b2) => (b2.w < a.w ? b2 : a));
   const last = pins.reduce((a, b2) => (b2.w > a.w ? b2 : a));
@@ -725,8 +772,8 @@ export function setItemWeeks(cfg: Config, ds: Dataset, projectId: string, itemId
     // the bar was drawn) stretches the drawing to reach it.
     const on = rowWeeks(cfg, ds, p, itemId);
     if (on.length) { a = Math.min(a, ...on); b = Math.max(b, ...on); }
-    it.start = a; it.end = b; it.plannedStart = a; it.plannedEnd = b; it.drawnOn = ds.today;
-    fitProjectSpan(ds, p);
+    it.start = a; it.end = b;
+    if (!isBandLevel(cfg, it.level)) { it.plannedStart = a; it.plannedEnd = b; it.drawnOn = ds.today; }
     return;
   }
   const mode = opts.mode ?? (a - it.start === b - it.end ? 'move' : 'resize');
@@ -741,26 +788,65 @@ export function setItemWeeks(cfg: Config, ds: Dataset, projectId: string, itemId
     if (b !== it.end && lim.hi !== null && b < lim.hi) b = lim.hi;
   }
   if (a === it.start && b === it.end) return;
-  const fixed = itemFixed(cfg, ds, p, it) && !opts.plan;
   const shift = mode === 'move' ? a - it.start : 0;
-  if (fixed) {
-    if (it.plannedStart === undefined || it.plannedEnd === undefined) { it.plannedStart = it.start; it.plannedEnd = it.end; }
-  }
-  it.start = a;
-  it.end = b;
-  if (!fixed) { it.plannedStart = a; it.plannedEnd = b; }
+  setBarDates(cfg, ds, it, a, b, !!opts.plan);
   if (shift) {
-    // What is on it and not yet promised or delivered goes with it.
-    for (const d of p.deliverables) if (d.activityId === itemId && !d.deliveredOn) setDeliverableDate(cfg, ds, d.id, addDays(d.baseline, shift * 7), opts.plan);
+    // What is on it and not yet promised or delivered goes with it, never into a week or day already over.
+    for (const d of p.deliverables) if (d.activityId === itemId && !d.deliveredOn) setDeliverableDate(cfg, ds, d.id, notPastEnd(ds, addDays(d.baseline, shift * 7)), opts.plan);
     for (const m of p.deliverables.flatMap((d) => d.micros)) {
-      if (m.activityId !== itemId || anchorWeek(cfg, m) !== null || m.achievedWeek !== null || m.commitments.length) continue;
-      if (cfg.statuses.commitment.find((x) => x.key === m.status)?.category === 'dropped') continue;
-      const w = clamp(m.targetWeek + shift);
+      if (m.activityId !== itemId || anchorWeek(cfg, m) !== null || m.achievedWeek !== null || m.commitments.length || isDropped(cfg, m)) continue;
+      const w = Math.max(ds.current, clamp(m.targetWeek + shift));
       moveTasks(cfg, m, w - m.targetWeek, ds);
       m.targetWeek = w;
     }
   }
-  if (p.endWeek < b) { p.endWeek = b; p.endDate = addDays(ds.weeks[Math.min(b, ds.weeks.length - 1)].start, 4); }
+}
+
+/**
+ * THE rule for giving a row new dates. Free (or Edit plan): the planned dates follow. Fixed: they stay where they were,
+ * so the row reads earlier or later than planned. A band (phase) has no planned dates at all.
+ */
+function setBarDates(cfg: Config, ds: Dataset, it: PlanItem, a: number, b: number, plan: boolean) {
+  const band = isBandLevel(cfg, it.level);
+  const fixed = !band && itemFixed(cfg, ds, it) && !plan;
+  if (fixed && (it.plannedStart === undefined || it.plannedEnd === undefined)) { it.plannedStart = it.start ?? a; it.plannedEnd = it.end ?? b; }
+  it.start = a;
+  it.end = b;
+  if (band) { delete it.plannedStart; delete it.plannedEnd; delete it.drawnOn; }
+  else if (!fixed) { it.plannedStart = a; it.plannedEnd = b; }
+}
+
+/**
+ * Settle the plan after a change: run once at the end of every change, on the screen and again on the server, so each
+ * rule below holds after every action without each action having to remember it.
+ *  - Promises make themselves (this week's drafts are promised; old postponement records are tidied).
+ *  - A bar covers its work: work now outside a workstream's bar (added, moved, postponed, reopened, a deliverable moved
+ *    or delivered late) stretches the bar to reach it, by the same rule as a hand stretch (setBarDates).
+ * mode: 'plan' when the change was made in Edit plan (planned dates follow), else 'track'.
+ */
+export function settle(cfg: Config, ds: Dataset, projectId: string, mode: 'track' | 'plan' = 'track') {
+  const p = ds.project.get(projectId);
+  if (!p) return;
+  tidyPostponements(cfg, ds);
+  autoPromise(cfg, ds, p.deliverables.flatMap((d) => d.micros));
+  coverWork(cfg, ds, projectId, mode);
+}
+
+/**
+ * THE cover rule applied to every bar: a workstream's bar reaches every week its work is in (rowWeeks). Run after every
+ * change (in settle) and whenever a plan is read, so a plan saved before this rule (or by an older screen) is shown,
+ * and kept, the way the rule says: no later change moves a bar by surprise.
+ */
+export function coverWork(cfg: Config, ds: Dataset, projectId: string, mode: 'track' | 'plan' = 'track') {
+  const p = ds.project.get(projectId);
+  if (!p) return;
+  for (const it of p.plan.items) {
+    if (it.start === null || it.end === null || isBandLevel(cfg, it.level)) continue;
+    const on = rowWeeks(cfg, ds, p, it.id);
+    if (!on.length) continue;
+    const a = Math.min(it.start, ...on), b = Math.max(it.end, ...on);
+    if (a !== it.start || b !== it.end) setBarDates(cfg, ds, it, a, b, mode === 'plan');
+  }
 }
 
 export function renamePlanItem(ds: Dataset, projectId: string, itemId: string, name: string) {
@@ -768,25 +854,35 @@ export function renamePlanItem(ds: Dataset, projectId: string, itemId: string, n
   if (it && name.trim()) it.name = name.trim();
 }
 
-/** Can a plan row be removed? Only while nothing on it is promised, done or delivered. */
-export function canRemovePlanItem(ds: Dataset, projectId: string, itemId: string) {
+/**
+ * What keeps a plan row from being removed (null = nothing): something delivered on it, or work on it that was ever
+ * promised — done, still promised, or dropped (dropped work stays on record).
+ */
+export type RemoveBlock = 'delivered' | 'done' | 'promised' | 'dropped';
+export function removeBlock(cfg: Config, ds: Dataset, projectId: string, itemId: string): RemoveBlock | null {
   const p = ds.project.get(projectId);
-  if (!p) return false;
+  if (!p) return null;
+  if (p.deliverables.some((d) => d.activityId === itemId && d.deliveredOn)) return 'delivered';
   const ms = p.deliverables.flatMap((d) => d.micros).filter((m) => m.activityId === itemId);
-  const delivered = p.deliverables.some((d) => d.activityId === itemId && d.deliveredOn);
-  return !delivered && !ms.some((m) => m.commitments.length || m.achievedWeek !== null);
+  if (ms.some((m) => m.achievedWeek !== null)) return 'done';
+  if (ms.some((m) => m.commitments.length && !isDropped(cfg, m))) return 'promised';
+  if (ms.some((m) => m.commitments.length)) return 'dropped';
+  return null;
+}
+export const canRemovePlanItem = (cfg: Config, ds: Dataset, projectId: string, itemId: string) => removeBlock(cfg, ds, projectId, itemId) === null;
+
+/** Open tasks of removed micro achievements go back to "Not in the plan yet"; done ones simply leave the plan. */
+function tasksBack(cfg: Config, p: Project, ms: Micro[]) {
+  for (const m of ms) for (const t of m.tasks) if (cfg.statuses.task.find((x) => x.key === t.status)?.category !== 'done') p.unplanned.push(t);
 }
 
 /** Remove a plan row. A workstream goes with its drafts and its undelivered deliverables (Undo brings them back). */
-export function deletePlanItem(ds: Dataset, projectId: string, itemId: string) {
+export function deletePlanItem(cfg: Config, ds: Dataset, projectId: string, itemId: string) {
   const p = ds.project.get(projectId);
-  if (!p) return;
-  const it = p.plan.items.find((x) => x.id === itemId);
-  if (!it) return;
-  const isRowWithWork = p.deliverables.some((d) => d.activityId === itemId) || p.deliverables.some((d) => d.micros.some((m) => m.activityId === itemId));
-  if (isRowWithWork && !canRemovePlanItem(ds, projectId, itemId)) return;
+  if (!p || !p.plan.items.some((x) => x.id === itemId) || removeBlock(cfg, ds, projectId, itemId)) return;
   p.plan.items = p.plan.items.filter((x) => x.id !== itemId);
   for (const x of p.plan.items) { if (x.parentId === itemId) x.parentId = undefined; if (x.after === itemId) x.after = undefined; }
+  tasksBack(cfg, p, p.deliverables.flatMap((d) => d.micros).filter((m) => m.activityId === itemId));
   p.deliverables = p.deliverables.filter((d) => d.activityId !== itemId);
   for (const d of p.deliverables) d.micros = d.micros.filter((m) => m.activityId !== itemId);
 }
@@ -808,9 +904,9 @@ export function nextPhaseColor(cfg: Config, p: Project, level: string) {
   const used = new Set(phases.map((x) => phaseColorOf(cfg, p, x)?.key));
   return (list.find((c) => !used.has(c.key)) ?? list[phases.length % list.length]).key;
 }
-export function setPhaseColor(ds: Dataset, projectId: string, itemId: string, color: string) {
+export function setPhaseColor(cfg: Config, ds: Dataset, projectId: string, itemId: string, color: string) {
   const it = ds.project.get(projectId)?.plan.items.find((x) => x.id === itemId);
-  if (it) it.color = color;
+  if (it && isBandLevel(cfg, it.level) && (cfg.phaseColors ?? []).some((c) => c.key === color)) it.color = color;
 }
 
 export function setAfter(ds: Dataset, projectId: string, itemId: string, afterId: string) {
@@ -833,14 +929,24 @@ export function movePlanItem(ds: Dataset, projectId: string, itemId: string, by:
 }
 
 /**
- * Tasks by aplyd: which phase a workstream belongs to (its colour dot shows the worst of its workstreams). Empty = no
- * link: it then counts toward the one phase that covers its first week.
+ * THE rule for which phase a workstream is in: the phase its bar starts in. When phases overlap there, the person picks
+ * one (setItemPhase) and that choice holds while it still covers the start; until then `choices` lists the phases to
+ * pick from. No bar yet, or no phase at its start: no phase.
  */
-export function setItemPhase(ds: Dataset, projectId: string, itemId: string, phaseId: string) {
+export function phaseOf(cfg: Config, p: Project, it: PlanItem): { phase: PlanItem | null; choices: PlanItem[] } {
+  if (it.start === null) return { phase: null, choices: [] };
+  const at = p.plan.items.filter((x) => isBandLevel(cfg, x.level) && x.start !== null && x.end !== null && x.start <= it.start! && it.start! <= x.end)
+    .sort((x, y) => x.start! - y.start! || x.end! - y.end!);
+  if (at.length <= 1) return { phase: at[0] ?? null, choices: [] };
+  return { phase: at.find((x) => x.id === it.parentId) ?? null, choices: at };
+}
+
+/** Pick the phase a workstream counts toward, where phases overlap at its start ('' = take the choice back). */
+export function setItemPhase(cfg: Config, ds: Dataset, projectId: string, itemId: string, phaseId: string) {
   const p = ds.project.get(projectId);
   const it = p?.plan.items.find((x) => x.id === itemId);
-  if (!p || !it) return;
-  if (phaseId && !p.plan.items.some((x) => x.id === phaseId && x.id !== itemId)) return;
+  if (!p || !it || isBandLevel(cfg, it.level)) return;
+  if (phaseId && !phaseOf(cfg, p, it).choices.some((x) => x.id === phaseId)) return;
   it.parentId = phaseId || undefined;
 }
 
@@ -849,7 +955,8 @@ export function placeDeliverable(cfg: Config, ds: Dataset, projectId: string, ac
   const p = ds.project.get(projectId);
   if (!p || !title.trim()) return;
   // A date, or the end (Friday) of a week.
-  const date = typeof when === 'string' ? when : addDays(ds.weeks[Math.min(Math.max(0, when), ds.weeks.length - 1)].start, 4);
+  if (typeof when === 'string' && !(isDay(when) && onCalendar(ds, when))) return;
+  const date = typeof when === 'string' ? when : endOfWeek(ds, when);
   const wk = ds.weeks.find((w) => w.start <= date && date <= w.end) ?? ds.weeks[ds.current];
   p.deliverables.push({
     id: uid(`${projectId}-d`), projectId, activityId, title: title.trim(), ownerId: p.leadId, status: statusKey(cfg, 'deliverable', 'draft'), weight: 1,
@@ -865,7 +972,8 @@ export function placeDeliverable(cfg: Config, ds: Dataset, projectId: string, ac
 export function setDeliverableDate(cfg: Config, ds: Dataset, deliverableId: string, date: string, plan = false) {
   const d = ds.deliverable.get(deliverableId);
   const p = d ? ds.project.get(d.projectId) : undefined;
-  if (!d || !p || !date || date === d.baseline) return;
+  // Delivered is a fact: its date no longer changes (take the delivery back first).
+  if (!d || !p || !isDay(date) || !onCalendar(ds, date) || date === d.baseline || d.deliveredOn) return;
   if (plan || !deliverableFixed(cfg, ds, d)) d.agreedDate = undefined;
   else if (d.agreedDate === undefined) d.agreedDate = d.baseline;
   if (d.agreedDate === date) d.agreedDate = undefined;
@@ -874,7 +982,7 @@ export function setDeliverableDate(cfg: Config, ds: Dataset, deliverableId: stri
 
 /** Move a deliverable marker to the end of another week. */
 export function moveDeliverable(cfg: Config, ds: Dataset, deliverableId: string, week: number, plan = false) {
-  setDeliverableDate(cfg, ds, deliverableId, addDays(ds.weeks[Math.min(Math.max(0, week), ds.weeks.length - 1)].start, 4), plan);
+  setDeliverableDate(cfg, ds, deliverableId, endOfWeek(ds, week), plan);
 }
 
 /** Which deliverable a micro achievement counts toward. */
@@ -889,8 +997,19 @@ export function setMicroDeliverable(ds: Dataset, microId: string, deliverableId:
 }
 
 
+/**
+ * A person on the project from an id, or from a name typed or pasted (only when exactly one person has that name; two
+ * people with one name must be picked from the list).
+ */
+export function personOf(ds: Dataset, p: Project, who: string): string | undefined {
+  if (ds.person.has(who)) return who;
+  const n = who.toLowerCase().trim();
+  const hits = ds.people.filter((x) => x.name.toLowerCase() === n && p.members.some((mm) => mm.personId === x.id));
+  return hits.length === 1 ? hits[0].id : undefined;
+}
+
 /** Type a micro achievement into an activity's week. It counts toward the next deliverable on that row. */
-export function addMicroInCell(cfg: Config, ds: Dataset, projectId: string, activityId: string, week: number, title: string, ownerName?: string, values?: Record<string, string | number>) {
+export function addMicroInCell(cfg: Config, ds: Dataset, projectId: string, activityId: string, week: number, title: string, owner?: string, values?: Record<string, string | number>) {
   const p = ds.project.get(projectId);
   if (!p || !title.trim()) return;
   const onRow = p.deliverables.filter((d) => d.activityId === activityId).sort((a, b) => a.baseline.localeCompare(b.baseline));
@@ -902,30 +1021,15 @@ export function addMicroInCell(cfg: Config, ds: Dataset, projectId: string, acti
     placeDeliverable(cfg, ds, projectId, activityId, act?.end ?? week, act?.name ?? title);
     d = p.deliverables[p.deliverables.length - 1];
   }
-  const owner = ownerName ? ds.people.find((x) => x.name.toLowerCase() === ownerName.toLowerCase().trim())?.id : undefined;
+  const ownerId = owner ? personOf(ds, p, owner) : undefined;
   // This week and as many weeks ahead as the cadence says are promised at once; later weeks start as drafts.
   const committed = promisedOnAdd(ds, week);
-  // A bar covers what is on it: work added past a workstream's end stretches the bar to that week (fixed planned dates stay,
-  // so the row reads later than planned).
-  const act = p.plan.items.find((x) => x.id === activityId);
-  if (act && act.end !== null && week > act.end) {
-    const fixed = itemFixed(cfg, ds, p, act);
-    act.end = week;
-    if (!fixed) act.plannedEnd = week;
-    if (p.endWeek < week) { p.endWeek = week; p.endDate = addDays(ds.weeks[week].start, 4); }
-  }
-  // Tasks by aplyd: the same before its start (work added in a week before the bar begins stretches its start back).
-  if (act && act.start !== null && week < act.start) {
-    const fixed = itemFixed(cfg, ds, p, act);
-    act.start = week;
-    if (!fixed) act.plannedStart = week;
-    if (p.startWeek > week) { p.startWeek = week; p.startDate = ds.weeks[week].start; }
-  }
+  // (The bar stretches to cover it in settle, by the one rule for every change.)
   // New items go to the end of a saved order.
   const rowMicros = p.deliverables.flatMap((x) => x.micros).filter((x) => x.activityId === activityId);
   const order = rowMicros.some((x) => x.order !== undefined) ? Math.max(...rowMicros.map((x) => x.order ?? -1)) + 1 : undefined;
   d.micros.push({ ...(order !== undefined ? { order } : {}),
-    id: uid(`${d.id}-m`), projectId, deliverableId: d.id, activityId, title: title.trim(), doneMeans: '', ownerId: owner ?? p.leadId, weight: 1,
+    id: uid(`${d.id}-m`), projectId, deliverableId: d.id, activityId, title: title.trim(), doneMeans: '', ownerId: ownerId ?? p.leadId, weight: 1,
     status: statusKey(cfg, 'commitment', committed ? 'planned' : 'draft'), targetWeek: week, confidence: cfg.confidence[0]?.key ?? 'high',
     commitments: committed ? [{ week, outcome: 'pending', confidence: cfg.confidence[0]?.key ?? 'high', reason: '' }] : [],
     achievedWeek: null, evidence: null, tasks: [], addedOn: ds.today, ...(values && Object.keys(values).length ? { values: { ...values } } : {}),
@@ -1029,15 +1133,18 @@ export function removeMicro(cfg: Config, ds: Dataset, microId: string) {
   const m = ds.micro.get(microId);
   if (!m || m.commitments.length || cfg.statuses.commitment.find((x) => x.key === m.status)?.category !== 'draft') return;
   const d = ds.deliverable.get(m.deliverableId);
+  const p = ds.project.get(m.projectId);
+  if (p) tasksBack(cfg, p, [m]);
   if (d) d.micros = d.micros.filter((x) => x.id !== microId);
   ds.micro.delete(microId);
 }
 
 /** Remove a deliverable while nothing on it has been promised; its draft micro achievements go with it. */
-export function removeDeliverable(ds: Dataset, deliverableId: string) {
+export function removeDeliverable(cfg: Config, ds: Dataset, deliverableId: string) {
   const d = ds.deliverable.get(deliverableId);
   const p = d ? ds.project.get(d.projectId) : undefined;
   if (!d || !p || d.deliveredOn || d.micros.some((m) => m.commitments.length)) return;
+  tasksBack(cfg, p, d.micros);
   p.deliverables = p.deliverables.filter((x) => x.id !== deliverableId);
   ds.deliverable.delete(deliverableId);
   for (const m of d.micros) ds.micro.delete(m.id);

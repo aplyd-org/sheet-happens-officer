@@ -38,6 +38,36 @@ export function microMoveLabel(s: S, m: { title: string; projectId: string; acti
   return head;
 }
 
+/** "A", "A and B", "A, B and C" — or "A, B, C and 4 more" past three names. */
+export function listWords(t: (k: string) => string, names: string[], max = 3) {
+  if (names.length > max) return fill(t('and_more'), { list: names.slice(0, max).join(', '), n: names.length - max });
+  return names.length < 2 ? names.join('') : fill(t('and_last'), { list: names.slice(0, -1).join(', '), last: names[names.length - 1] });
+}
+/** What a workstream looked like before micro achievements are added to it (read by addedLabel after). */
+export function addBefore(s: S, projectId: string, wsId: string) {
+  const p = s.ds.project.get(projectId);
+  return { projectId, wsId, bar: barBefore(s, { projectId, activityId: wsId }), deliverables: new Set((p?.deliverables ?? []).map((d) => d.id)) };
+}
+/**
+ * THE words after adding micro achievements to a workstream (chart, side panel, Not in the plan yet), read once the
+ * change is made: what was added; when the workstream had no deliverable, the one made to hold the work (named after
+ * the workstream, renamed any time); when its bar stretched to cover the week, its new start or end.
+ */
+export function addedLabel(s: S, was: ReturnType<typeof addBefore>, names: string[], head?: string) {
+  const { ds, t } = s;
+  const p = ds.project.get(was.projectId);
+  const ws = p?.plan.items.find((i) => i.id === was.wsId);
+  const made = p?.deliverables.find((d) => d.activityId === was.wsId && !was.deliverables.has(d.id));
+  const what = listWords(t, names);
+  let out = made ? fill(t('ws_auto_deliverable'), { name: what, deliverable: made.title, date: short(made.baseline) }) : head ?? fill(t('added_msg'), { names: what });
+  if (made && head) out = `${head} · ${fill(t('ws_auto_deliverable_short'), { deliverable: made.title, date: short(made.baseline) })}`;
+  if (was.bar && ws && ws.start !== null && ws.end !== null) {
+    if (ws.start < was.bar.start) out += ` · ${fill(t('ws_now_starts'), { ws: ws.name, date: short(ds.weeks[ws.start].start) })}`;
+    else if (ws.end > was.bar.end) out += ` · ${fill(t('ws_now_ends'), { ws: ws.name, date: short(lastWorkingDay(ds.weeks[ws.end].start)) })}`;
+  }
+  return out;
+}
+
 // ───────────── opening things in place ─────────────
 
 export function itemSpec(s: S, id: string): DrillSpec | null {
@@ -315,7 +345,7 @@ export function DeliverablePanel({ id, full }: { id: string; full?: boolean }) {
           </dl>
           {editable && (
             <div style={{ marginTop: 10 }}>
-              <button className="btn sm" disabled={!M.canRemoveDeliverable(ds, d.id)} title={M.canRemoveDeliverable(ds, d.id) ? undefined : t('remove_deliverable_blocked')} onClick={() => { s.edit(p.id, `${t('remove')}: ${d.title}`, (dd) => M.removeDeliverable(dd, d.id)); s.backDrill(); }}>× {t('remove')}</button>
+              <button className="btn sm" disabled={!M.canRemoveDeliverable(ds, d.id)} title={M.canRemoveDeliverable(ds, d.id) ? undefined : t('remove_deliverable_blocked')} onClick={() => { s.edit(p.id, `${t('remove')}: ${d.title}`, (dd) => M.removeDeliverable(cfg, dd, d.id)); s.backDrill(); }}>× {t('remove')}</button>
             </div>
           )}
         </MoreFold>
@@ -333,7 +363,7 @@ export function DeliverablePanel({ id, full }: { id: string; full?: boolean }) {
           ))}
         </div>
         {/* Tasks by aplyd: added on this deliverable's workstream (its bar stretches to cover it, as on the chart), counting toward this deliverable. */}
-        {editable && d.activityId && <AddLine placeholder={t('add_micro')} onAdd={(rows) => { const bar = p.plan.items.find((x) => x.id === d.activityId); const addWeek = bar && bar.start !== null && bar.start > ds.current ? bar.start : ds.current; s.edit(p.id, `${t('added')}: ${rows.map((r) => r[0]).join(', ')}`, (dd) => {
+        {editable && d.activityId && <AddLine placeholder={t('add_micro')} onAdd={(rows) => { const bar = p.plan.items.find((x) => x.id === d.activityId); const addWeek = bar && bar.start !== null && bar.start > ds.current ? bar.start : ds.current; const was = addBefore(s, p.id, d.activityId!); s.edit(p.id, () => addedLabel(s, was, rows.map((r) => r[0])), (dd) => {
           for (const r of rows) {
             const pp = dd.project.get(p.id); if (!pp) return;
             const had = new Set(pp.deliverables.flatMap((x) => x.micros).map((m) => m.id));

@@ -162,7 +162,7 @@ export function DeliverableRow({ id }: { id: string }) {
         {editable && <span className={dueNow || allDone ? '' : 'hov'}><MarkDelivered d={d} compact /></span>}
         {editable && <span className="hov"><RowMenu items={[
           { label: `× ${t('remove')}`, disabled: !M.canRemoveDeliverable(ds, d.id), title: M.canRemoveDeliverable(ds, d.id) ? undefined : t('remove_deliverable_blocked'),
-            onClick: () => s.edit(d.projectId, `${t('remove')}: ${d.title}`, (dd) => M.removeDeliverable(dd, d.id)) },
+            onClick: () => s.edit(d.projectId, `${t('remove')}: ${d.title}`, (dd) => M.removeDeliverable(cfg, dd, d.id)) },
         ]} /></span>}
       </div>
       <div className="small faint delivline2" title={[st.text, ...facts.hover].join(' · ')}>

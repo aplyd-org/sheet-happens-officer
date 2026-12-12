@@ -81,10 +81,11 @@ async function plan(row: any, user: Actor, projectId: string): Promise<Plan> {
   const id = row.targetId as string;
   switch (row.action as string) {
     case "plan.edit": {
-      // The whole plan as it was goes back. Someone else's plan change since is the conflict to warn about.
-      const unchanged = await planUnchangedSince(projectId, f.version);
+      // The whole plan as it was goes back, so only while nothing changed after it: "anyway" would also wipe the later
+      // change (perhaps someone else's). The later change is undone first.
+      if (!(await planUnchangedSince(projectId, f.version))) throw bad("The plan was changed again after this. Undo the later change first.");
       return {
-        conflicts: unchanged ? [] : [{ field: "Plan", before: "As it was", after: "After your change", now: "Changed again since" }],
+        conflicts: [],
         subject: typeof f.label === "string" ? f.label : "Plan change", fields: "Plan",
         apply: (tx) => restorePlan(tx, user, projectId, b.project),
       };
