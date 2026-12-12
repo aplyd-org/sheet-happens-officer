@@ -279,6 +279,8 @@ export const DEFAULT_CONFIG: Config = {
     deliv_date: 'Date',
     deliv_more: '+{n} more',
     deliv_cluster_open: 'Open all {n}',
+    deliv_marker_open: 'Click to open',
+    deliv_marker_drag: 'Click to open · drag to another week',
     deliv_cluster_title: 'Due {date} · {name}',
     counts_toward: 'counts toward',
     deliv_no_link_short: 'no link yet',

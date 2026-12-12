@@ -19,6 +19,7 @@ import { HoursButton, HoursNum, RowMenu, hoursSpec, RequiredAddBoxes, RequiredNo
 import { KeyFold } from './fold';
 import { useInTimeline } from './links';
 import { microLocked, taskLocked } from '@/lib/timeline/lock';
+import { DIAMOND_GAP, layoutMarkers } from '@/lib/timeline/markers';
 import { createPortal } from 'react-dom';
 import { useDismiss } from './dismiss';
 import { layerOf, pickFacts } from '@/lib/timeline/facts';
@@ -445,48 +446,32 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const rowH = compact ? 30 : tall ? 58 : 46;
   const x = (w: number) => (w - first) * colW;
   const weekOfDate = (iso: string) => { const i = ds.weeks.findIndex((wk) => wk.start <= iso && iso <= wk.end); return i < 0 ? first : i; };
-  // Deliverable markers sit on the end of their week, on the bar's lower edge, clear of the week's number.
+  // The middle of a day: where a deliverable's diamond and a task's dot sit, in every scale.
   const xDate = (iso: string) => ((diffDays(iso, ds.weeks[first].start) + 0.5) / 7) * colW;
-  // In Days a diamond sits at the end of its own day.
-  const xMarker = (iso: string) => (scale === 'days' ? ((diffDays(iso, ds.weeks[first].start) + 1) / 7) * colW - 1 : x(weekOfDate(iso) + 1) - 1);
   /**
-   * Labels on one row never print over each other: each goes to the right of its diamond if it fits before the next
-   * diamond, else to the left if it fits after the previous label; otherwise neighbours become one group with one
-   * diamond, their number and one label.
+   * Deliverable diamonds on one row, by the one rule in markers.ts: one diamond per day (several only when due the same
+   * day), each on its own day, and a label only where it fits; a diamond without one says it all when pointed at.
    */
+  type Placed = { d: (typeof p.deliverables)[number]; st: ReturnType<typeof delivState> };
+  // Of several on one day, the label names the first still to deliver.
+  const repOf = (items: Placed[]) => [...items].sort((a, b) => Number(a.st.delivered) - Number(b.st.delivered) || a.d.title.localeCompare(b.d.title))[0];
+  // The width a label really takes: name, date, lateness, "+n more", link mark, rename mark and padding.
+  const need = (it: Placed, many: boolean) => {
+    const late = !it.st.delivered && it.st.late ? ` · ${fill(t('deliv_late', it.st.late), { n: it.st.late })}` : '';
+    const rest = it.st.reopened ? ` · ${it.st.text}` : ` · ${short(it.st.delivered ? it.d.deliveredOn! : it.d.baseline)}${late}`;
+    // With no rows below, the label also carries "no link yet" and, when due, "Mark delivered" (never for several).
+    const fl = delivFlags(s, it.d);
+    const more = many ? 0 : (fl.noLink ? textW(` · ${t('deliv_no_link_short')}`, 400) + (editable ? 50 : 0) : 0) + (editable && (fl.dueNow || fl.allDone) ? 120 : 0);
+    return Math.ceil(textW(it.d.title, 600) + textW(rest, 400) + ((it.d.links ?? []).length ? 18 : 0) + 18 + more + (many ? textW(` · ${fill(t('deliv_more'), { n: 9 })}`, 600) : 0));
+  };
   const clusterDels = (list: typeof p.deliverables) => {
-    // A delivered one sits where it was delivered (M.deliverableDay: the same day the bar is held to cover).
-    const placed = list.map((d) => ({ d, left: drag?.marker === d.id && drag.moved ? x(drag.endAt + 1) - 1 : xMarker(M.deliverableDay(d)), st: delivState(s, d) })).sort((a, b) => a.left - b.left);
-    // The width a label really takes: name, date, lateness, "+n more", link mark, rename mark and padding.
-    const need = (it: (typeof placed)[number], extra = 0) => {
-      const late = !it.st.delivered && it.st.late ? ` · ${fill(t('deliv_late', it.st.late), { n: it.st.late })}` : '';
-      const rest = it.st.reopened ? ` · ${it.st.text}` : ` · ${short(it.st.delivered ? it.d.deliveredOn! : it.d.baseline)}${late}`;
-      // With no rows below, the label also carries "no link yet" and, when due, "Mark delivered".
-      const fl = delivFlags(s, it.d);
-      const more = (fl.noLink ? textW(` · ${t('deliv_no_link_short')}`, 400) + (editable ? 50 : 0) : 0) + (editable && (fl.dueNow || fl.allDone) ? 120 : 0);
-      return Math.ceil(textW(it.d.title, 600) + textW(rest, 400) + ((it.d.links ?? []).length ? 18 : 0) + 18 + more + (extra ? textW(` · ${fill(t('deliv_more'), { n: 9 })}`, 600) : 0));
-    };
-    const out: { items: typeof placed; rep: (typeof placed)[number]; side: 'right' | 'left' }[] = [];
-    let used = -Infinity; // right edge of what is already drawn on this row
-    for (let i = 0; i < placed.length; ) {
-      // Diamonds within a few pixels of each other always share one diamond.
-      const items = [placed[i]];
-      let j = i + 1;
-      while (j < placed.length && placed[j].left - placed[i].left < 24) items.push(placed[j++]);
-      for (;;) {
-        const rep = [...items].sort((a, b) => Number(a.st.delivered) - Number(b.st.delivered) || a.d.baseline.localeCompare(b.d.baseline))[0];
-        const w2 = need(rep, items.length > 1 ? 60 : 0);
-        const lo = Math.min(...items.map((x2) => x2.left)), hi = Math.max(...items.map((x2) => x2.left));
-        const rightEnd = Math.min(placed[j] ? placed[j].left - 12 : Infinity, width);
-        if (lo - used > 14 && hi + 12 + w2 <= rightEnd) { out.push({ items, rep, side: 'right' }); used = hi + 12 + w2; break; }
-        if (lo - 12 - w2 >= Math.max(0, used + 6)) { out.push({ items, rep, side: 'left' }); used = hi + 10; break; }
-        // Neither side has room: take in the next one and try again.
-        if (j < placed.length) { items.push(placed[j++]); continue; }
-        out.push({ items, rep, side: 'right' }); used = hi + 12 + w2; break;
-      }
-      i = j;
-    }
-    return out;
+    const marks = list.map((d) => {
+      // While dragged it shows on the day it will land on (that week's last working day).
+      const day = drag?.marker === d.id && drag.moved ? fridayOf(drag.endAt) : M.deliverableDay(d);
+      return { item: { d, st: delivState(s, d) }, day, x: xDate(day) };
+    });
+    return layoutMarkers(marks, (g) => need(repOf(g.items), g.items.length > 1), { width, gap: DIAMOND_GAP, pad: 12 })
+      .map((g) => ({ ...g, rep: repOf(g.items) }));
   };
   /** "3 of 5 done": a deliverable's micro achievements, for its chart label when the record shows it at a glance. */
   const dProg = (d: (typeof p.deliverables)[number]) => { const pr = deliverableProgress(cfg, d); return pr.totalN ? fill(t('deliv_progress'), { done: pr.doneN, n: pr.totalN }) : t('deliv_no_micros'); };
@@ -538,7 +523,8 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
     // A week with work: open its list, outlined; an empty week: put the typing line on it.
     setO((c) => ({ ...c, ws: c.ws.includes(wsId) ? c.ws : [...c.ws, wsId], focus: [wsId], earlier: week < ds.current && has && !c.earlier.includes(wsId) ? [...c.earlier, wsId] : c.earlier }));
     setAddAt((a) => ({ ...a, [wsId]: Math.max(week, ds.current) }));
-    if (has) { setHl({ ws: wsId, week, n: Date.now() }); setFocusAdd(null); } else { setHl(null); setFocusAdd({ ws: wsId, n: Date.now() }); }
+    // n only changes so the same week, clicked again, shows again.
+    if (has) { setHl((h) => ({ ws: wsId, week, n: (h?.n ?? 0) + 1 })); setFocusAdd(null); } else { setHl(null); setFocusAdd((f) => ({ ws: wsId, n: (f?.n ?? 0) + 1 })); }
   };
 
   const down = (e: React.PointerEvent, d: Omit<Drag, 'moved'>) => {
@@ -1370,12 +1356,17 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                               </>
                             )}
                             {clusterDels(dels).map((cl) => {
-                              const { d, left, st } = cl.rep;
+                              const { d, st } = cl.rep;
+                              const left = cl.x;
                               const done = category(cfg, 'deliverable', d.status) === 'done';
                               const openD = () => { const sp = itemSpec(s, d.id); if (sp) s.openDrill(sp); };
                               const many = cl.items.length > 1;
                               const fl = delivFlags(s, d);
-                              const tip = cl.items.map((c) => `${c.d.title} · ${c.st.text}`).join('\n');
+                              // Pointing at a diamond says everything its label would, and what a click does (with or without a label).
+                              const tip = [
+                                ...cl.items.map((c) => [c.d.title, c.st.text, dProg(c.d), ...(delivFlags(s, c.d).noLink ? [t('deliv_no_link_short')] : [])].join(' · ')),
+                                many ? fill(t('deliv_cluster_open'), { n: cl.items.length }) : t(editable && !d.deliveredOn ? 'deliv_marker_drag' : 'deliv_marker_open'),
+                              ].join('\n');
                               // The same days late already on the workstream's line: the label keeps only the date, in the lateness
                               // colour, and the sentence waits for pointing. A different number stays on the label.
                               const sameLate = !many && !st.delivered && !!st.late && wsLateShown === st.late;
@@ -1389,13 +1380,14 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                                     onPointerDown={(e) => {
                                       e.stopPropagation();
                                       // Several in one place open the row at its deliverables; one alone can be dragged to another week.
-                                      if (many) { openCluster(cl.items.map((c) => c.d.id), d.baseline, it.name); return; }
+                                      if (many) { openCluster(cl.items.map((c) => c.d.id), cl.day, it.name); return; }
                                       // Delivered is a fact with its date: it opens, it is never dragged.
                                       if (!editable || d.deliveredOn) { openD(); return; }
                                       trackRef.current = e.currentTarget.parentElement as HTMLDivElement; if (editable) capture(e.currentTarget, e.pointerId);
                                       const w = weekAt(e.clientX, trackRef.current); setDrag({ kind: 'move', marker: d.id, from: w, startAt: w, endAt: w, moved: false });
                                     }}>{many && <span className="pg-mcount">{cl.items.length}</span>}</span>
-                                  {!compact && (
+                                  {/* No room for a label: the diamond alone (pointing says it all, a click opens it). */}
+                                  {!compact && cl.side && (
                                     <span className={`pg-dlabel ${cl.side === 'left' ? 'left' : ''}`} data-id={d.id} data-planned={d.baseline} data-ready={fl.allDone ? '1' : '0'} style={cl.side === 'left' ? { right: width - left + 12 } : { left: left + 12, maxWidth: Math.max(80, width - left - 16) }} onPointerDown={(e) => e.stopPropagation()} title={many || sameLate || !stateOn ? tip : undefined}>
                                       {renaming === d.id
                                         ? <input autoFocus className="pg-dname-edit" defaultValue={d.title} aria-label={t('rename')}
@@ -1417,7 +1409,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                                       {!many && fl.noLink && <span className="pg-dstate" style={{ color: bandColor('amber', cfg) }}>· {t('deliv_no_link_short')}</span>}
                                       {!many && fl.noLink && editable && <span className="hov pg-dlink"><DeliverableLinks d={d} editable add showMarks={false} /></span>}
                                       {!many && editable && (fl.dueNow || fl.allDone) && <span className="pg-dmark"><MarkDelivered d={d} compact /></span>}
-                                      {many && <button className="linkbtn pg-dmore" onClick={() => openCluster(cl.items.map((c) => c.d.id), d.baseline, it.name)} title={fill(t('deliv_cluster_open'), { n: cl.items.length })}>· {fill(t('deliv_more'), { n: cl.items.length - 1 })}</button>}
+                                      {many && <button className="linkbtn pg-dmore" onClick={() => openCluster(cl.items.map((c) => c.d.id), cl.day, it.name)} title={fill(t('deliv_cluster_open'), { n: cl.items.length })}>· {fill(t('deliv_more'), { n: cl.items.length - 1 })}</button>}
                                     </span>
                                   )}
                                 </span>
