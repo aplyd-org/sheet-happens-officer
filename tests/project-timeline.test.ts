@@ -137,6 +137,8 @@ describe("a plan on the project's own tasks", () => {
     const u = await leader.c.post(`/api/actions/${doneUndo}/undo`, {});
     expect(u.status, JSON.stringify(u.json)).toBe(200);
     expect(u.json.label).toBe("Home page copy approved done");
+    // Said as written in "Undone: …" (names keep their capitals).
+    expect(u.json.keepCase).toBe(true);
     const p = await plan();
     expect(micros(p)[0].status).toBe("committed");
     expect(micros(p)[0].tasks.every((t) => t.status !== "done")).toBe(true);

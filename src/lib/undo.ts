@@ -500,5 +500,6 @@ export async function undoAction(user: Actor, logId: string, anyway = false) {
       await auditTx(tx, "UNDO_OVERRIDE", { actorId: user.id, targetId: row.targetId, targetType: row.targetType, data: { projectId, action: row.action } });
     }
   });
-  return { label: labelOf(row), noticesSent: NOTIFYING.has(row.action), overrode: anyway && p.conflicts.length > 0 };
+  // A plan change's words hold names ("Handover moved 1 week later"): said as written, not in lower case.
+  return { label: labelOf(row), noticesSent: NOTIFYING.has(row.action), overrode: anyway && p.conflicts.length > 0, ...(row.action === "plan.edit" ? { keepCase: true } : {}) };
 }
