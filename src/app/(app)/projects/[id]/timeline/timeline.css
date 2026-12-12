@@ -659,6 +659,13 @@ textarea.editinput { min-height: 64px; }
 .pg-adder { position: absolute; top: 4px; z-index: 6; display: inline-flex; gap: 4px; align-items: center; background: var(--surface); border: 1px solid var(--accent); border-radius: 8px; padding: 3px 4px; box-shadow: var(--shadow-lg); }
 .dateedit { font-size: inherit; color: inherit; text-decoration: underline dotted; }
 .dateinput { font-size: 11.5px; padding: 0 4px; }
+/* Tasks by aplyd: the date box keeps its full width while it is edited (never squeezed by the label's room on the chart). */
+.dateeditwrap { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.dateinput { flex: none; width: 124px; min-width: 124px; height: 22px; min-height: 0; margin: 0; }
+.pg-dlabel:has(.dateeditwrap) { max-width: none !important; z-index: 6; overflow: visible; }
+/* Tasks by aplyd: the names column stays on top while the chart scrolls sideways under it (diamond labels, Done and
+   Postpone, the add boxes never draw over a name); still under the pinned header and the menus. */
+.pg-row > .pg-label, .pg-grouphead > .pg-label { z-index: 7; }
 .pg-marker.movable { cursor: grab; }
 .countsto { white-space: nowrap; }
 .delivrow .dname, .delivrow .editable.dname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }

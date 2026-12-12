@@ -86,7 +86,7 @@ export const DS_ARG = '$ds';
  * through the task's own routes, exactly as on List and Board.
  */
 export const PLAN_OPS = new Set([
-  'setOutcome', 'moveMicroWeekStretch', 'setMicroWeek', 'setProof', 'renameItem', 'setOwner', 'setDoneMeans', 'setTaskDue',
+  'setOutcome', 'addMicro', 'moveMicroWeekStretch', 'setMicroWeek', 'setProof', 'renameItem', 'setOwner', 'setDoneMeans', 'setTaskDue',
   'setTaskValue', 'reorderMicros', 'reorderTasks', 'moveTaskTo', 'placeTask', 'addMicroInCell', 'addPlanItem', 'setItemWeeks',
   'renamePlanItem', 'deletePlanItem', 'movePlanItem', 'setItemPhase', 'setPhaseColor', 'nextPhaseColor', 'placeDeliverable', 'setDeliverableDate', 'moveDeliverable',
   'setMicroDeliverable', 'dropMicro', 'removeMicro', 'undropMicro', 'reopenMicro', 'markDelivered', 'addDeliverableLink',

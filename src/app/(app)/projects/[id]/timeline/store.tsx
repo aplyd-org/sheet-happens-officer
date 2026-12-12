@@ -86,9 +86,13 @@ const ROLE_VIEW: Role = { key: "viewer", name: "Viewer", scope: "all", readOnly:
 const seedNow = () => Math.random().toString(36).slice(2, 10).padEnd(8, "0");
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function TimelineStore({ data, setData, reload, openTask, children }: {
-  data: PlanData; setData: (d: PlanData) => void; reload: () => void; openTask: (id: string) => void; children: ReactNode;
+export function TimelineStore({ data, setData, reload, openTask, onChanged, children }: {
+  data: PlanData; setData: (d: PlanData) => void; reload: () => void; openTask: (id: string) => void; onChanged?: () => void; children: ReactNode;
 }) {
+  // Tasks by aplyd: a saved change here (a task ticked, moved to another day, put under a micro achievement, Undo) is
+  // told to the page, so List, Board and the counts at the top (overdue, blocked) show it too.
+  const changed = useRef(onChanged);
+  useLayoutEffect(() => { changed.current = onChanged; }, [onChanged]);
   const cfg = CFG;
   const [planMode, setPlanMode] = useState<"track" | "plan">("track");
   const [lastEdit, setLastEdit] = useState<Store["lastEdit"]>(null);
@@ -128,7 +132,7 @@ export function TimelineStore({ data, setData, reload, openTask, children }: {
     setData(next);
     queue.current = queue.current.then(async () => {
       const r = await api<PlanData>("POST", `/api/projects/${p.id}/plan/edit`, { label: text, seed, ops });
-      if (r.ok) { if (dataRef.current === next) setData(r.data); }
+      if (r.ok) { if (dataRef.current === next) setData(r.data); changed.current?.(); }
       else { notice(r.error ?? "That change was not saved."); reload(); }
     });
   }, [cfg, setData, notice, reload]);
@@ -137,12 +141,13 @@ export function TimelineStore({ data, setData, reload, openTask, children }: {
     const r = await api<Record<string, unknown>>(method, path, body);
     if (!r.ok && r.data?.needsConfirm === undefined) notice(r.error ?? "That change was not saved.");
     reload();
+    if (r.ok) changed.current?.();
     return r;
   }, [notice, reload]);
 
   // Undo from the message at the bottom of the screen: draw the plan again instead of reloading the page.
   useEffect(() => {
-    const undone = (e: Event) => { e.preventDefault(); reload(); };
+    const undone = (e: Event) => { e.preventDefault(); reload(); changed.current?.(); };
     window.addEventListener("sho:undone", undone);
     window.addEventListener("sho:task-added", reload);
     return () => { window.removeEventListener("sho:undone", undone); window.removeEventListener("sho:task-added", reload); };

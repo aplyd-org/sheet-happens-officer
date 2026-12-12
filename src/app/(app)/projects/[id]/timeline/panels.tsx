@@ -3,7 +3,7 @@
 import { useInTimeline } from './links';
 import { microLocked, openWhenLocked, taskLocked } from '@/lib/timeline/lock';
 import { useState, type ReactNode } from 'react';
-import { MarkDelivered, Undeliver } from './deliverables';
+import { DateEdit, MarkDelivered, Undeliver } from './deliverables';
 import { HoursNum, TaskAddLine, TaskTickRow } from './fields';
 import { MoreFold } from './fold';
 import { fieldUsed, fieldsAt, valueOf } from '@/lib/timeline/fields';
@@ -236,6 +236,17 @@ export function slipColor(cfg: ReturnType<typeof useStore>['cfg'], late: number)
   return b === 'red' || b === 'amber' ? bandColor(b, cfg) : undefined;
 }
 
+/** The words after a deliverable's date changes (as the chart says them): once its date is fixed, against the plan. */
+function delivDateWords(s: ReturnType<typeof useStore>, id: string, to: string) {
+  const d = s.ds.deliverable.get(id);
+  if (!d) return '';
+  const p = s.ds.project.get(d.projectId);
+  const fixed = !!p && M.deliverableFixed(s.cfg, s.ds, d) && s.moveMode(p.id) !== 'plan';
+  const n = Math.round(diffDays(to, d.agreedDate ?? d.baseline) / 7);
+  const shift = fill(s.t(n > 0 ? 'shift_later' : 'shift_earlier', Math.abs(n)), { n: Math.abs(n) });
+  return fixed && n ? fill(s.t('deliv_moved_planned_msg'), { name: d.title, date: short(to), shift }) : fill(s.t('deliv_moved_msg'), { name: d.title, date: short(to) });
+}
+
 export function DeliverablePanel({ id, full }: { id: string; full?: boolean }) {
   const s = useStore();
   const { ds, an, cfg, t } = s;
@@ -254,7 +265,12 @@ export function DeliverablePanel({ id, full }: { id: string; full?: boolean }) {
         <span className="small muted">{s.level('deliverable').name} · <ItemLink id={p.id}>{p.name}</ItemLink></span>
       </div>
       <dl className="kv">
-        <dt>{t('baseline')}</dt><dd>{long(d.baseline)}</dd>
+        {/* Tasks by aplyd: the planned date can be changed here too, with the calendar, as on the chart (same rule, same words). */}
+        <dt>{t('baseline')}</dt>
+        <dd>
+          <DateEdit date={d.baseline} fmt={long} editable={editable && !d.deliveredOn} onSave={(v) => s.edit(p.id, delivDateWords(s, d.id, v), (dd) => M.setDeliverableDate(cfg, dd, d.id, v, s.moveMode(p.id) === 'plan'))} />
+          {!d.deliveredOn && d.agreedDate && <span className="small faint"> · {fill(t('deliv_moved'), { date: short(d.agreedDate) })}</span>}
+        </dd>
         {/* Delivered: the date it was delivered on, said so; not delivered: the expected date, with how it is worked out. */}
         {/* On the timeline, facts only: the planned date and the delivered-on date, never an expected date. */}
         {d.deliveredOn
@@ -316,7 +332,16 @@ export function DeliverablePanel({ id, full }: { id: string; full?: boolean }) {
             </div>
           ))}
         </div>
-        {editable && <AddLine placeholder={t('add_micro')} onAdd={(rows) => s.edit(p.id, `${t('added')}: ${rows.map((r) => r[0]).join(', ')}`, (dd) => { for (const r of rows) M.addMicro(cfg, dd, p.id, r[0], ds.current + 1, { deliverableId: d.id, ownerName: r[1] }); })} />}
+        {/* Tasks by aplyd: added on this deliverable's workstream (its bar stretches to cover it, as on the chart), counting toward this deliverable. */}
+        {editable && d.activityId && <AddLine placeholder={t('add_micro')} onAdd={(rows) => { const bar = p.plan.items.find((x) => x.id === d.activityId); const addWeek = bar && bar.start !== null && bar.start > ds.current ? bar.start : ds.current; s.edit(p.id, `${t('added')}: ${rows.map((r) => r[0]).join(', ')}`, (dd) => {
+          for (const r of rows) {
+            const pp = dd.project.get(p.id); if (!pp) return;
+            const had = new Set(pp.deliverables.flatMap((x) => x.micros).map((m) => m.id));
+            M.addMicroInCell(cfg, dd, p.id, d.activityId!, addWeek, r[0], r[1]);
+            const made = pp.deliverables.flatMap((x) => x.micros).find((m) => !had.has(m.id));
+            if (made && made.deliverableId !== d.id) M.setMicroDeliverable(dd, made.id, d.id);
+          }
+        }); }} />}
       </Section>
     </div>
   );

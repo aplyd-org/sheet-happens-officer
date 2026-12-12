@@ -210,12 +210,14 @@ export { category };
 
 /** A date that can be picked in place: click it, pick or type, then Enter or leave the box to save; Escape cancels.
  * A date outside the project's calendar is refused with a sentence saying why. */
-export function DateEdit({ date, onSave, editable = true }: { date: string; onSave: (iso: string) => void; editable?: boolean }) {
+export function DateEdit({ date, onSave, editable = true, fmt = short }: { date: string; onSave: (iso: string) => void; editable?: boolean; fmt?: (iso: string) => string }) {
   const s = useStore();
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState('');
-  if (!editable) return <>{short(date)}</>;
-  if (!open) return <button className="linkbtn dateedit" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>{short(date)}</button>;
+  // Tasks by aplyd: opening the date opens the calendar at once (no second click on the small calendar mark).
+  const pick = (el: HTMLInputElement | null) => { if (!el || el.dataset.picked) return; el.dataset.picked = '1'; try { el.showPicker?.(); } catch { /* the browser asks for a click first: the box is there to click */ } };
+  if (!editable) return <>{fmt(date)}</>;
+  if (!open) return <button className="linkbtn dateedit" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>{fmt(date)}</button>;
   const first = s.ds.weeks[0].start, last = s.ds.weeks[s.ds.weeks.length - 1].end;
   const save = (v: string) => {
     if (!v || v === date) { setOpen(false); setErr(''); return; }
@@ -224,7 +226,7 @@ export function DateEdit({ date, onSave, editable = true }: { date: string; onSa
   };
   return (
     <span className="dateeditwrap" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
-      <input type="date" autoFocus className="fieldbox dateinput" defaultValue={date} aria-label={date} min={first} max={last}
+      <input ref={pick} type="date" autoFocus className="fieldbox dateinput" defaultValue={date} aria-label={date} min={first} max={last}
         onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); setErr(''); } if (e.key === 'Enter') save(e.currentTarget.value); }}
         onBlur={(e) => save(e.currentTarget.value)} />
       {err && <span className="small" style={{ color: bandColor('amber', s.cfg) }}> {err}</span>}

@@ -81,6 +81,8 @@ export function addMicro(cfg: Config, ds: Dataset, projectId: string, title: str
   const committed = promisedOnAdd(ds, week);
   const m: Micro = {
     id: uid(d.id + '-m'), projectId, deliverableId: d.id, title: title.trim(), doneMeans: '', ownerId: owner ?? p.leadId, weight: 1,
+    // Tasks by aplyd: it sits on its deliverable's workstream (every micro achievement here has one).
+    ...(d.activityId ? { activityId: d.activityId } : {}),
     status: statusKey(cfg, 'commitment', committed ? 'planned' : 'draft'), targetWeek: week,
     confidence: cfg.confidence[0]?.key ?? 'high',
     commitments: committed ? [{ week, outcome: 'pending', confidence: cfg.confidence[0]?.key ?? 'high', reason: '' }] : [],
@@ -911,6 +913,13 @@ export function addMicroInCell(cfg: Config, ds: Dataset, projectId: string, acti
     act.end = week;
     if (!fixed) act.plannedEnd = week;
     if (p.endWeek < week) { p.endWeek = week; p.endDate = addDays(ds.weeks[week].start, 4); }
+  }
+  // Tasks by aplyd: the same before its start (work added in a week before the bar begins stretches its start back).
+  if (act && act.start !== null && week < act.start) {
+    const fixed = itemFixed(cfg, ds, p, act);
+    act.start = week;
+    if (!fixed) act.plannedStart = week;
+    if (p.startWeek > week) { p.startWeek = week; p.startDate = ds.weeks[week].start; }
   }
   // New items go to the end of a saved order.
   const rowMicros = p.deliverables.flatMap((x) => x.micros).filter((x) => x.activityId === activityId);

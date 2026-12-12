@@ -103,6 +103,8 @@ function Inner({ id }: { id: string }) {
   // The Timeline redraws whenever the task sheet or another view changes a task.
   const [planTick, setPlanTick] = useState(0);
   const refresh = useCallback(() => { pr.reload(); tk.reload(); setExtra({}); setPlanTick((n) => n + 1); }, [pr, tk]);
+  // ...and the other way: a change made on the Timeline shows in List, Board and the counts at the top.
+  const fromPlan = useCallback(() => { pr.reload(); tk.reload(); setExtra({}); }, [pr, tk]);
   const inline = useInlineEdit(refresh);
   const vw = useGet<{ views: SavedView[]; max: number }>(`/api/projects/${id}/views`);
   const [sel, setSel] = useState<Set<string>>(new Set()); // ticked tasks (SHO-US-14.11)
@@ -206,7 +208,8 @@ function Inner({ id }: { id: string }) {
       )}</>}
       actions={<>
         {<div className="project-secondary-actions"><Link href={`/projects/${id}/members`}>Settings</Link>{p && p.role !== "VIEWER" && <Link href={`/projects/${id}/activity`}>Activity</Link>}<Link href={`/projects/${id}/trash`}>Trash</Link></div>}
-        {canWrite && <button className="btn" onClick={() => setAdding(true)}>+ Add task</button>}
+        {/* On the Timeline a task is added under a micro achievement (or dragged in from Not in the plan yet), so this waits for List or Board. */}
+        {canWrite && <button className="btn" disabled={view === "timeline"} title={view === "timeline" ? "On the Timeline, add a task under a micro achievement. Switch to List or Board to add one here." : undefined} onClick={() => setAdding(true)}>+ Add task</button>}
       </>}>
       {archivedBanner}
       {manage && p && p.members.filter((m) => m.active).length === 1 && !nudgeOff && !nudgeSeen(p.id) && (
@@ -251,7 +254,7 @@ function Inner({ id }: { id: string }) {
           {bulk.skipped.length > 0 && <details><summary>Which tasks were skipped</summary><ul>{bulk.skipped.map((x) => <li key={x.id}>{x.title}: {x.reason}</li>)}</ul></details>}
         </div>
       )}
-      {view === "timeline" && p && <Timeline projectId={id} tick={planTick} onOpenTask={openTask} />}
+      {view === "timeline" && p && <Timeline projectId={id} tick={planTick} onOpenTask={openTask} onChanged={fromPlan} />}
       {view !== "timeline" && (pr.loading || tk.loading) && !secs && <Skeleton />}
       {view !== "timeline" && secs && filtered && secs.every((x) => !x.tasks.length) && (
         <div className="card nomatch"><b>No tasks match</b><button className="btn ghost" onClick={() => setList({ assignee: "", flags: [], priority: "" })}>Clear filters</button></div>

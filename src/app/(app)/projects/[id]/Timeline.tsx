@@ -12,7 +12,7 @@ import { DrillPanel } from "./timeline/drill";
 import { NotInPlan } from "./timeline/waiting";
 import "./timeline/timeline.css";
 
-export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; tick: number; onOpenTask: (id: string) => void }) {
+export function Timeline({ projectId, tick, onOpenTask, onChanged }: { projectId: string; tick: number; onOpenTask: (id: string) => void; onChanged?: () => void }) {
   const g = useGet<PlanData>(`/api/projects/${projectId}/plan`, { keepPrevious: true });
   const { reload } = g;
   const [data, setData] = useState<PlanData | null>(null);
@@ -23,7 +23,7 @@ export function Timeline({ projectId, tick, onOpenTask }: { projectId: string; t
   const set = useCallback((d: PlanData) => setData(d), []);
   if (!data || data.project.id !== projectId) return g.error ? <LoadFailed onRetry={reload} /> : <Skeleton rows={6} />;
   return (
-    <TimelineStore data={data} setData={set} reload={reload} openTask={onOpenTask}>
+    <TimelineStore data={data} setData={set} reload={reload} openTask={onOpenTask} onChanged={onChanged}>
       <div className="tlx">
         <Plan projectId={projectId} />
         <DrillPanel />

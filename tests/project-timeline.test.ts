@@ -277,6 +277,14 @@ describe("workstreams: order, phase link and remove", () => {
     expect([g.start, g.end, g.plannedStart, g.plannedEnd]).toEqual([thisWeek - 3, thisWeek, thisWeek - 3, thisWeek]);
   });
 
+  it("work added in a week before a bar starts stretches the bar's start back to it", async () => {
+    const before = item(await plan(), beta) as unknown as { start: number };
+    expect(before.start).toBe(thisWeek + 2);
+    const r = await edit(leader, "early", [{ fn: "addMicroInCell", args: ["$cfg", "$ds", projectId, beta, thisWeek, "Beta started early", null, {}] }]);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect((item(r.json as Plan, beta) as unknown as { start: number }).start).toBe(thisWeek);
+  });
+
   it("a Viewer cannot change the order, the link or remove", async () => {
     const r = await edit(viewer, "x", [{ fn: "movePlanItem", args: ["$ds", projectId, beta, 1] }]);
     expect(r.status).toBe(403);
