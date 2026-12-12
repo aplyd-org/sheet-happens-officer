@@ -1248,7 +1248,8 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                       // Moved from its fixed dates and not finished: one fact says how far, as lateness would.
                       : r.fill < 1 && offPlan(it) ? fill(t('ws_moved_fact'), { shift: shiftWords(offPlan(it)) }) : '';
                     // Counts of micro achievements, so the number equals the list the row opens to.
-                    const doneText = r && r.totalN > 0 ? `${r.doneN} ${t('of')} ${r.totalN} ${t('share_done')}` : '';
+                    // Tasks by aplyd: says what is counted (micro achievements, never tasks).
+                    const doneText = r && r.totalN > 0 ? fill(t('ws_progress', r.totalN), { done: r.doneN, n: r.totalN }) : '';
                     // One fact under the name, picked by the workstream record: what needs attention first, else progress.
                     // There is no heading line under an open row, so the count stays here open or closed.
                     const facts = pickFacts(cfg, 'workstream', [

@@ -671,6 +671,8 @@ export const DEFAULT_CONFIG: Config = {
     ws_drawn_msg: '{name} runs {range}',
     ws_drawn_cover_msg: '{name} runs {range}, to cover {what}',
     ws_drawn_cover_many: 'the work already on it',
+    ws_progress: '{done} of {n} micro achievements done',
+    ws_progress_one: '{done} of 1 micro achievement done',
   },
 
   levels: [
