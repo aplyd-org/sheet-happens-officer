@@ -99,10 +99,10 @@ export function ItemTitle({ id }: { id: string }) {
 }
 
 /** Opens an item in the side panel (or the next layer of it), keeping the list underneath. */
-export function ItemLink({ id, children, className }: { id: string; children: ReactNode; className?: string }) {
+export function ItemLink({ id, children, className, title }: { id: string; children: ReactNode; className?: string; title?: string }) {
   const s = useStore();
   return (
-    <button className={`linkbtn ${className ?? ''}`} onClick={(e) => {
+    <button className={`linkbtn ${className ?? ''}`} title={title} onClick={(e) => {
       e.stopPropagation();
       const spec = itemSpec(s, id);
       if (!spec) return;

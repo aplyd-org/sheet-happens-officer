@@ -19,7 +19,7 @@ import { HoursButton, HoursNum, RowMenu, hoursSpec, RequiredAddBoxes, RequiredNo
 import { KeyFold } from './fold';
 import { useInTimeline } from './links';
 import { microLocked, taskLocked } from '@/lib/timeline/lock';
-import { DIAMOND_GAP, layoutMarkers } from '@/lib/timeline/markers';
+import { DIAMOND_GAP, WS_ROW_H, layoutMarkers, rowVars } from '@/lib/timeline/markers';
 import { createPortal } from 'react-dom';
 import { useDismiss } from './dismiss';
 import { layerOf, pickFacts } from '@/lib/timeline/facts';
@@ -420,7 +420,6 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const onePeriod = !!microLv.onePeriod;
   const items = p.plan.items;
   const selPhase = phaseSel ? items.find((i) => i.id === phaseSel) ?? null : null;
-  const barCount = items.filter((i) => bars.some((b) => b.key === i.level)).length;
   // Every week something sits in: bars and phases, micro achievements and deliverables (nothing is drawn off the chart).
   const weeksUsed = [...items.flatMap((x) => [x.start, x.end]), ...p.deliverables.flatMap((d) => [M.deliverableWeek(ds, d), ...d.micros.map((m) => weekOf(m))])]
     .filter((x): x is number => x !== null && x >= 0);
@@ -442,8 +441,8 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
     : scale === 'days' && !compact ? Math.max(cfg.views.timeline.minColWidth, avail / n, 7 * 24)
     : Math.max(fit || compact ? 6 : cfg.views.timeline.minColWidth, avail / n);
   const width = Math.round(n * colW);
-  const tall = !compact && barCount <= cfg.views.timeline.tallRowsUpTo;
-  const rowH = compact ? 30 : tall ? 58 : 46;
+  // Every workstream row fits its bar and its deliverable line (markers.ts ROW), however many rows there are.
+  const rowH = compact ? 30 : WS_ROW_H;
   const x = (w: number) => (w - first) * colW;
   const weekOfDate = (iso: string) => { const i = ds.weeks.findIndex((wk) => wk.start <= iso && iso <= wk.end); return i < 0 ? first : i; };
   // The middle of a day: where a deliverable's diamond and a task's dot sit, in every scale.
@@ -874,6 +873,8 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
     const outLeft = roomRight >= 240 ? x(at + 1) + 8 : Math.max(0, x(at) - 6 - outW);
     const done = m.tasks.filter((k) => category(cfg, 'task', k.status) === 'done').length;
     const isDone = mcat(m) === 'done';
+    // Answered (done, postponed, dropped …): the answer waits for pointing; a question still open shows (timeline.css).
+    const answered = isDone || m.commitments.find((k) => k.week === answerWeek)?.outcome !== 'pending';
     const mLockedRow = microLocked(cfg, m);
     // Its delay, in whole weeks, as a fact (microWeeksLate): counted from the week it was first promised for, and only once
     // that week is over (from the Monday after; inside its week, weekend included, no delay). Done after that week:
@@ -918,7 +919,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
               <span className="pg-dot" style={{ background: mcolor(m) }} title={s.status('commitment', m.status)?.name} />
               {editable && !mLockedRow && <span className="pg-grip hov" title={t('drag_to_reorder')} aria-label={t('drag_to_reorder')}
                 onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); capture(e.currentTarget, e.pointerId); setReorder({ kind: 'micro', id: m.id, group: wsId, y: e.clientY, target: null }); }}>⋮⋮</span>}
-              <ItemLink id={m.id} className="pg-mname">{m.title}</ItemLink>
+              <ItemLink id={m.id} className="pg-mname" title={m.title}>{m.title}</ItemLink>
               {editable && <span className="right hov"><RowMenu items={mLockedRow ? [
                 // Locked (done or dropped): the one way back, Reopen. Nothing else changes until then.
                 { label: `↺ ${t('reopen')}`, title: t('reopen_to_add_tip'),
@@ -964,7 +965,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                 const w = weekAt(e.clientX, trackRef.current);
                 setDrag({ kind: 'move', micro: m.id, from: w, startAt: w, endAt: w, moved: false, fixed: !(editable && !mLockedRow), sx: e.clientX });
               }} />
-            {marking && <div className={`pg-outcome ${isDone ? 'quiet' : ''} ${roomRight >= 240 ? '' : 'onleft'}`} style={{ marginLeft: outLeft, width: outW }}><OutcomeButtons microId={m.id} week={answerWeek!} /></div>}
+            {marking && <div className={`pg-outcome ${answered ? 'answered' : ''} ${roomRight >= 240 ? '' : 'onleft'}`} style={{ left: outLeft, width: outW }}><OutcomeButtons microId={m.id} week={answerWeek!} /></div>}
           </div>
         </div>
         {isOpen && (
@@ -1098,7 +1099,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   const showDelivLine = layerOf(cfg, 'project', 'deliverables') === 'glance' && p.deliverables.length > 0;
   return (
     <ScaleCtx.Provider value={{ scale: compact ? 'weeks' : scale, todayX: scale === 'days' && !compact ? xDate(ds.today) : null, weeks: ds.weeks, today: ds.today }}>
-    <div ref={wrapRef} className={`plangrid ${compact ? 'compact' : ''}`} data-week-end={ds.weeks[ds.current].end} data-first={first} data-colw={colW} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { setDrag(null); setTip(null); }}
+    <div ref={wrapRef} className={`plangrid ${compact ? 'compact' : ''}`} style={rowVars()} data-week-end={ds.weeks[ds.current].end} data-first={first} data-colw={colW} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { setDrag(null); setTip(null); }}
       onPointerDownCapture={(e) => {
         // On a touch screen there is no pointing: tapping a row selects it, which shows its controls.
         if (e.pointerType !== 'touch') return;

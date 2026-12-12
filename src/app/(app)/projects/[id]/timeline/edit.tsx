@@ -14,7 +14,7 @@ export function EditText({ value, onSave, className, placeholder, multiline }: {
   const commit = () => { setEditing(false); if (v !== value) onSave(v); };
   if (!editing)
     return (
-      <span className={`editable ${className ?? ''}`} tabIndex={0} role="button" title={t('click_to_edit')}
+      <span className={`editable ${className ?? ''}`} tabIndex={0} role="button" title={value ? `${value} · ${t('click_to_edit')}` : t('click_to_edit')}
         onClick={(e) => { e.stopPropagation(); setEditing(true); }}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setEditing(true); } }}>
         {value || <span className="faint">{placeholder}</span>}

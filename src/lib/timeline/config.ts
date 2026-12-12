@@ -977,7 +977,7 @@ export const DEFAULT_CONFIG: Config = {
         { key: 'owner', label: 'Owner', visible: true },
       ],
     },
-    timeline: { weeksBack: 4, weeksAhead: 12, defaultFilter: 'slipping', tallRowsUpTo: 8, doubleClickMs: 260, minRows: 5, minColWidth: 30, newPhaseWeeks: 4, nameMax: 200 },
+    timeline: { weeksBack: 4, weeksAhead: 12, defaultFilter: 'slipping', doubleClickMs: 260, minRows: 5, minColWidth: 30, newPhaseWeeks: 4, nameMax: 200 },
     viewAs: { listMax: 40 },
     // Show less, open for more: what each row prints at a glance, what waits for pointing, what waits for opening.
     // Facts are in priority order: something needing attention comes before progress.

@@ -16,6 +16,19 @@
  */
 export const DIAMOND_GAP = 20;
 
+/**
+ * A workstream row, top to bottom: its bar, then one line for its deliverables (diamond and label), then a little room.
+ * The chart sets these as CSS variables and its stylesheet reads them, so the row is always tall enough for what it
+ * draws, and nothing in it is placed by a number kept somewhere else.
+ */
+export const ROW = { barTop: 9, barH: 24, gap: 2, lineH: 20, below: 3 } as const;
+/** The middle of the deliverable line: where a diamond's centre sits. */
+export const MARK_Y = ROW.barTop + ROW.barH + ROW.gap + ROW.lineH / 2;
+/** A workstream row's least height: bar, deliverable line and the room below. */
+export const WS_ROW_H = MARK_Y + ROW.lineH / 2 + ROW.below;
+/** The same numbers as CSS variables, for the chart's root element. */
+export const rowVars = () => ({ '--bar-top': `${ROW.barTop}px`, '--bar-h': `${ROW.barH}px`, '--mark-y': `${MARK_Y}px`, '--line-h': `${ROW.lineH}px` }) as Record<string, string>;
+
 export type MarkerIn<T> = {
   /** What is drawn: a deliverable, kept as given. */
   item: T;

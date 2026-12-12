@@ -191,6 +191,9 @@
   .pg-sub { margin-left: 28px; line-height: 1.35; }
   .pg-mrow .pg-sub { margin-left: 38px; }
   .pg-mname { font-size: 13px; font-weight: 600; text-align: left; min-width: 0; line-height: 1.3; }
+  /* A workstream's or micro achievement's name is one line, cut with "…" (the full name on pointing), so every row of a
+     level is the same height however long its name. */
+  .pg-label .pg-mname, .pg-label .row > .editable.title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
   .pg-tname { font-size: 12.5px; text-align: left; min-width: 0; line-height: 1.3; }
   .pg-tname.struck { text-decoration: line-through; color: var(--text-3); }
   .pg-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
@@ -240,7 +243,7 @@
 
   /* ───── Workstream bars and week figures ───── */
   .pg-bar {
-    position: absolute; top: 9px; height: 24px; border-radius: 6px; background: color-mix(in srgb, var(--c) 9%, var(--surface));
+    position: absolute; top: var(--bar-top); height: var(--bar-h); border-radius: 6px; background: color-mix(in srgb, var(--c) 9%, var(--surface));
     border: 1.5px solid var(--c); overflow: hidden; cursor: pointer; touch-action: none;
   }
   .pg-bar.movable { cursor: grab; }
@@ -273,17 +276,19 @@
   .pg-landing { position: absolute; top: 9px; height: 20px; border: 1.5px dashed var(--accent); border-radius: 4px; background: var(--accent-soft); }
 
   /* ───── Deliverables: diamonds and their labels ─────
-     The diamond and label sit clear below the bar (bar ends at 33px), so a label placed left of its diamond never
-     touches its own bar. Every diamond on the chart is drawn "low big" (the only kind); several in one place are "many". */
-  .pg-marker { position: absolute; top: 44px; width: 16px; height: 16px; margin: -8px 0 0 -8px; transform: rotate(45deg); background: var(--surface); border: 2px solid var(--text); z-index: 2; cursor: pointer; touch-action: none; }
+     The diamond and label share one line below the bar (--mark-y, --line-h: markers.ts ROW), so a label placed left of
+     its diamond never touches its own bar and the row is always tall enough for it. Every diamond on the chart is drawn "low big" (the only kind); several in one place are "many". */
+  .pg-marker { position: absolute; top: var(--mark-y); width: 16px; height: 16px; margin: -8px 0 0 -8px; transform: rotate(45deg); background: var(--surface); border: 2px solid var(--text); z-index: 2; cursor: pointer; touch-action: none; }
   .pg-marker.done { background: #2f9e5b; border-color: #2f9e5b; }
   .pg-marker.many { width: 18px; height: 18px; margin: -9px 0 0 -9px; display: flex; align-items: center; justify-content: center; }
   .pg-mcount { transform: rotate(-45deg); font-size: 11px; font-weight: 800; color: var(--text); line-height: 1; }
   .pg-marker.done .pg-mcount { color: #fff; }
   .pg-dlabel {
-    position: absolute; top: 36px; z-index: 3; display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border-radius: 4px;
+    position: absolute; top: calc(var(--mark-y) - var(--line-h) / 2); height: var(--line-h); z-index: 3; display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border-radius: 4px;
     font-size: 12px; line-height: 16px; white-space: nowrap; overflow: visible; background: var(--surface); box-shadow: 0 0 0 1px var(--border);
   }
+  /* One line high, whatever is in it: nothing inside may make the label taller than its line. */
+  .pg-dlabel > * { max-height: var(--line-h); }
   /* While its date is edited the label keeps the box's full width: max-width here must beat the label's own inline max-width. */
   .pg-dlabel:has(.dateeditwrap) { max-width: none !important; z-index: 6; overflow: visible; }
   .pg-dname { font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
@@ -298,7 +303,7 @@
   .pg-dlabel.left .pg-ren { right: auto; left: -16px; }
   /* "Mark delivered" on the label: its size here must beat the inline min-height and padding MarkDelivered sets. */
   .pg-dlabel .pg-dmark { display: inline-flex; margin-left: 4px; }
-  .pg-dlabel .pg-dmark .tap { min-height: 20px !important; padding: 0 8px !important; font-size: 11.5px; }
+  .pg-dlabel .pg-dmark .tap { min-height: var(--line-h) !important; max-height: var(--line-h); padding: 0 8px !important; font-size: 11.5px; }
   .pg-dlabel .pg-dlink { display: inline-flex; }
   .pg-dlabel .pg-dlink .linkbtn { font-size: 11.5px; }
   /* "+ link" takes no room at rest and opens out on pointing or focus (see Hover reveal); one text line high. */
@@ -315,16 +320,18 @@
   .pg-adder { position: absolute; top: 4px; z-index: 6; display: inline-flex; gap: 4px; align-items: center; background: var(--surface); border: 1px solid var(--accent); border-radius: 8px; padding: 3px 4px; box-shadow: var(--shadow-lg); }
 
   /* ───── Answer area beside a block ─────
-     No wider than what it shows: the box around it is see-through and lets clicks through, so week lines stay visible. */
-  .pg-outcome { position: relative; z-index: 3; max-width: none; padding: 4px 0; background: transparent; border-radius: 6px; pointer-events: none; }
+     Floats over the row and never sets its height, so every micro achievement row is the same height. A question still
+     to answer (this week's Done / Postpone) shows; once answered, the answer and its follow-ups (Reopen, proof) show on
+     pointing or focus. No wider than what it shows: the box around it is see-through and lets clicks through. */
+  .pg-outcome { position: absolute; top: 0; z-index: 4; max-width: none; padding: 4px 0; background: transparent; border-radius: 6px; pointer-events: none; }
+  .pg-outcome.answered { visibility: hidden; }
+  .pg-mrow:hover .pg-outcome.answered, .pg-mrow:focus-within .pg-outcome.answered, .pg-mrow.sel .pg-outcome.answered, .pg-mrow.tsel .pg-outcome.answered { visibility: visible; }
+  .pg-outcome.answered > .outcome { box-shadow: 0 0 0 1px var(--border); }
   .pg-outcome .taps { line-height: 1; }
   .pg-outcome .tap { padding: 2px 9px; font-size: 12px; min-height: 26px; }
   .pg-outcome .outcome { align-items: flex-start; }
   .pg-outcome .outcome .taps { justify-content: flex-start; flex-wrap: wrap; }
   .pg-outcome > .outcome { width: fit-content; max-width: 100%; background: var(--surface); border-radius: 6px; padding: 4px 6px; pointer-events: auto; }
-  /* A done item's answer is see-through until its row is pointed at: the green block already says it. */
-  .pg-outcome.quiet > .outcome { background: transparent; }
-  .pg-mrow:hover .pg-outcome.quiet > .outcome, .pg-mrow:focus-within .pg-outcome.quiet > .outcome, .pg-mrow.sel .pg-outcome.quiet > .outcome, .pg-mrow.tsel .pg-outcome.quiet > .outcome { background: var(--surface); }
   /* Placed left of its block (no room on the right): it sits against the block. */
   .pg-outcome.onleft { display: flex; justify-content: flex-end; }
   .pg-outcome.onleft .outcome { align-items: flex-end; }
@@ -435,12 +442,9 @@
   .taskrow:hover .addval, .taskrow:focus-within .addval, .addval:focus-visible { opacity: 1; }
   .pg-ren:focus-visible, .pg-dlabel:hover .pg-ren { opacity: 1; }
   .pg-row .hov, .wrow .hov, .taskrow .hov, .pg-mblock .reopenbtn.hov { opacity: 0; transition: opacity 0.12s; }
-  .pg-row:hover .hov, .pg-row:focus-within .hov, .pg-row.sel .hov, .pg-row.tsel .hov, .pg-row.tsel .menubtn, .pg-row.tsel .outcome .answer.good,
+  .pg-row:hover .hov, .pg-row:focus-within .hov, .pg-row.sel .hov, .pg-row.tsel .hov, .pg-row.tsel .menubtn,
   .wrow:hover .hov, .wrow:focus-within .hov, .taskrow:hover .hov, .taskrow:focus-within .hov,
   .pg-mblock:hover .reopenbtn.hov, .hov:focus-within, .hov:focus-visible, .hov:has([aria-expanded=true]) { opacity: 1; }
-  /* A done answer on the plan says nothing until pointed at: the green block already says it. */
-  .pg-mrow .outcome .answer.good { opacity: 0; transition: opacity 0.12s; }
-  .pg-mrow:hover .outcome .answer.good, .pg-mrow:focus-within .outcome .answer.good, .pg-mrow.sel .outcome .answer.good { opacity: 1; }
   .pg-row:hover .pg-dlabel .pg-dlink.hov, .pg-row:focus-within .pg-dlabel .pg-dlink.hov, .pg-row.sel .pg-dlabel .pg-dlink.hov, .pg-row.tsel .pg-dlabel .pg-dlink.hov, .pg-dlabel .pg-dlink.hov:focus-within { max-width: 90px; }
 
   /* ───── Floating layer: drawn on top of the page (in .tlx-portal), placed by script ───── */
