@@ -60,7 +60,10 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
       if (ctx.undoId && res.status < 300) {
         try {
           res.headers.set("x-undo-id", ctx.undoId);
-          res.headers.set("x-undo-label", ctx.undoLabel ?? "Done");
+          // A header carries plain ASCII only: a label with other letters (a name with ’ or ·) goes encoded, and says so.
+          const label = ctx.undoLabel ?? "Done";
+          if (/^[\x20-\x7e]*$/.test(label)) res.headers.set("x-undo-label", label);
+          else { res.headers.set("x-undo-label", encodeURIComponent(label)); res.headers.set("x-undo-label-enc", "1"); }
           if (ctx.notified) res.headers.set("x-undo-notified", "1");
         } catch { /* immutable headers: no toast */ }
       }

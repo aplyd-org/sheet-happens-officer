@@ -88,7 +88,7 @@ export const DS_ARG = '$ds';
 export const PLAN_OPS = new Set([
   'setOutcome', 'moveMicroWeekStretch', 'setMicroWeek', 'setProof', 'renameItem', 'setOwner', 'setDoneMeans', 'setTaskDue',
   'setTaskValue', 'reorderMicros', 'reorderTasks', 'moveTaskTo', 'placeTask', 'addMicroInCell', 'addPlanItem', 'setItemWeeks',
-  'renamePlanItem', 'deletePlanItem', 'setPhaseColor', 'nextPhaseColor', 'placeDeliverable', 'setDeliverableDate', 'moveDeliverable',
+  'renamePlanItem', 'deletePlanItem', 'movePlanItem', 'setItemPhase', 'setPhaseColor', 'nextPhaseColor', 'placeDeliverable', 'setDeliverableDate', 'moveDeliverable',
   'setMicroDeliverable', 'dropMicro', 'removeMicro', 'undropMicro', 'reopenMicro', 'markDelivered', 'addDeliverableLink',
   'removeDeliverableLink', 'setDeliverableOwner', 'setDeliverableValue', 'removeDeliverable', 'applyTemplate',
 ]);

@@ -806,6 +806,32 @@ export function setAfter(ds: Dataset, projectId: string, itemId: string, afterId
   if (it) it.after = afterId || undefined;
 }
 
+/** Tasks by aplyd: move a row one place up (-1) or down (1) among the rows of its own level (the new order is saved). */
+export function movePlanItem(ds: Dataset, projectId: string, itemId: string, by: -1 | 1) {
+  const p = ds.project.get(projectId);
+  if (!p) return;
+  const items = p.plan.items;
+  const i = items.findIndex((x) => x.id === itemId);
+  if (i < 0) return;
+  const level = items[i].level;
+  let j = i + by;
+  while (j >= 0 && j < items.length && items[j].level !== level) j += by;
+  if (j < 0 || j >= items.length) return;
+  [items[i], items[j]] = [items[j], items[i]];
+}
+
+/**
+ * Tasks by aplyd: which phase a workstream belongs to (its colour dot shows the worst of its workstreams). Empty = no
+ * link: it then counts toward the one phase that covers its first week.
+ */
+export function setItemPhase(ds: Dataset, projectId: string, itemId: string, phaseId: string) {
+  const p = ds.project.get(projectId);
+  const it = p?.plan.items.find((x) => x.id === itemId);
+  if (!p || !it) return;
+  if (phaseId && !p.plan.items.some((x) => x.id === phaseId && x.id !== itemId)) return;
+  it.parentId = phaseId || undefined;
+}
+
 /** Place a deliverable on an activity row at the end of a week. */
 export function placeDeliverable(cfg: Config, ds: Dataset, projectId: string, activityId: string, when: number | string, title: string) {
   const p = ds.project.get(projectId);

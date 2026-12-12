@@ -657,6 +657,17 @@ export const DEFAULT_CONFIG: Config = {
     scale_days: 'Days',
     scale_weeks: 'Weeks',
     scale_months: 'Months',
+    ws_remove_refused: '{name} cannot be removed: work on it is promised, done or delivered.',
+    ws_removed_msg: 'Removed: {name}',
+    ws_removed_tasks: 'Removed: {name} · its {n} tasks are back in Not in the plan yet',
+    ws_removed_tasks_one: 'Removed: {name} · its task is back in Not in the plan yet',
+    ws_moved_up_msg: '{name} moved up',
+    ws_moved_down_msg: '{name} moved down',
+    ws_phase_head: 'Counts toward phase',
+    ws_phase_auto: 'By its dates',
+    ws_phase_auto_tip: 'No link: it counts toward the one phase that covers its first week',
+    ws_phase_msg: '{name} now counts toward {phase}',
+    ws_phase_auto_msg: '{name} now counts toward the phase its dates fall in',
   },
 
   levels: [

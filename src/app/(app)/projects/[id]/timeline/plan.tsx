@@ -808,6 +808,30 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
     }
   };
   const live = (it: PlanItem) => (drag && drag.itemId === it.id && drag.moved ? { start: drag.startAt, end: drag.endAt } : { start: it.start, end: it.end });
+  /**
+   * Tasks by aplyd: the rest of a workstream's ⋯ menu. Move up / Move down among the workstreams; which phase it counts
+   * toward (its colour dot shows the worst of its workstreams); Remove, refused with the reason while work on it is
+   * promised, done or delivered. Removing takes its drafts and undelivered deliverables with it; their tasks go back
+   * to Not in the plan yet. Undo brings it all back.
+   */
+  const wsMenu = (it: PlanItem, rows: PlanItem[]) => {
+    const i = rows.findIndex((x) => x.id === it.id);
+    const phases = items.filter((x) => bands.some((l) => l.key === x.level));
+    const out: { label: string; onClick: () => void; title?: string; head?: boolean }[] = [];
+    if (i > 0) out.push({ label: `↑ ${t('move_up')}`, onClick: () => s.edit(p.id, fill(t('ws_moved_up_msg'), { name: it.name }), (dd) => M.movePlanItem(dd, p.id, it.id, -1)) });
+    if (i >= 0 && i < rows.length - 1) out.push({ label: `↓ ${t('move_down')}`, onClick: () => s.edit(p.id, fill(t('ws_moved_down_msg'), { name: it.name }), (dd) => M.movePlanItem(dd, p.id, it.id, 1)) });
+    if (phases.length) {
+      out.push({ label: t('ws_phase_head'), onClick: () => {}, head: true });
+      for (const ph of phases) out.push({ label: `${it.parentId === ph.id ? '✓' : '\u2003'} ${ph.name}`, onClick: () => { if (it.parentId !== ph.id) s.edit(p.id, fill(t('ws_phase_msg'), { name: it.name, phase: ph.name }), (dd) => M.setItemPhase(dd, p.id, it.id, ph.id)); } });
+      out.push({ label: `${it.parentId ? '\u2003' : '✓'} ${t('ws_phase_auto')}`, title: t('ws_phase_auto_tip'), onClick: () => { if (it.parentId) s.edit(p.id, fill(t('ws_phase_auto_msg'), { name: it.name }), (dd) => M.setItemPhase(dd, p.id, it.id, '')); } });
+    }
+    out.push({ label: `× ${t('remove')}`, onClick: () => {
+      if (!M.canRemovePlanItem(ds, p.id, it.id)) { s.notice(fill(t('ws_remove_refused'), { name: it.name })); return; }
+      const n = allMicros.filter((m) => m.activityId === it.id).reduce((k, m) => k + m.tasks.length, 0);
+      s.edit(p.id, n ? fill(t('ws_removed_tasks', n), { name: it.name, n }) : fill(t('ws_removed_msg'), { name: it.name }), (dd) => M.deletePlanItem(dd, p.id, it.id));
+    } });
+    return out;
+  };
   const rowsOf = (level: string) => items.filter((i) => i.level === level);
   /** A phase's colour in words: its latest-running workstream, or that all are on time. */
   /** A phase is a coloured label: its hover is its name and dates only, for every phase (it carries no status). */
@@ -1227,9 +1251,10 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                               {editable ? <EditText className="title" value={it.name} onSave={(nm) => s.edit(p.id, nm, (dd) => M.renamePlanItem(dd, p.id, it.id, nm))} /> : <b>{it.name}</b>}
                               {wHours && <span className="right hov"><HoursButton tasks={ms.flatMap((m) => m.tasks)} project={p} title={it.name} /></span>}
                               {editable && (
-                                <span className={`${wHours ? '' : 'right'} hov`}><RowMenu items={[
-                                  // One item only, as asked: adding a deliverable. (Removing a deliverable lives in its own details.)
+                                <span className={`${wHours ? '' : 'right'} hov`}><RowMenu label={`${t('row_menu')}: ${it.name}`} items={[
                                   { label: `◇ ${t('add_deliverable_short')}`, onClick: () => setPlacing({ activityId: it.id, date: notPast(r?.expectedEnd ?? fridayOf(v.end ?? ds.current)), week: v.end ?? ds.current }) },
+                                  // Tasks by aplyd: order, phase link and remove (basics the tracker had no button for).
+                                  ...wsMenu(it, rows),
                                 ]} /></span>
                               )}
                             </div>

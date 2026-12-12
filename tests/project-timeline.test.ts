@@ -197,3 +197,74 @@ describe("a plan on the project's own tasks", () => {
     expect(typeof v).toBe("string");
   });
 });
+
+describe("workstreams: order, phase link and remove", () => {
+  let build = "", alpha = "", beta = "", draftTask = "";
+  const acts = (p: Plan) => p.project.plan.items.filter((i) => i.level === "activity");
+  const item = (p: Plan, id: string) => p.project.plan.items.find((i) => i.id === id) as (Plan["project"]["plan"]["items"][number] & { parentId?: string | null }) | undefined;
+
+  it("a workstream moves up or down among the workstreams, and the order is kept", async () => {
+    const r = await edit(leader, "Added: Build, Alpha, Beta", [
+      { fn: "addPlanItem", args: ["$ds", projectId, "phase", "Build", thisWeek + 1, thisWeek + 6] },
+      { fn: "addPlanItem", args: ["$ds", projectId, "activity", "Alpha", thisWeek + 1, thisWeek + 4] },
+      { fn: "addPlanItem", args: ["$ds", projectId, "activity", "Beta", thisWeek + 2, thisWeek + 5] },
+    ]);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const p = r.json as Plan;
+    build = p.project.plan.items.find((i) => i.name === "Build")!.id;
+    alpha = acts(p).find((i) => i.name === "Alpha")!.id;
+    beta = acts(p).find((i) => i.name === "Beta")!.id;
+    const m = await edit(leader, "Beta moved up", [{ fn: "movePlanItem", args: ["$ds", projectId, beta, -1] }]);
+    expect(m.status, JSON.stringify(m.json)).toBe(200);
+    const names = acts(await plan()).map((i) => i.name);
+    expect(names.indexOf("Beta")).toBe(names.indexOf("Alpha") - 1);
+    // Phases keep their own order: moving a workstream never moves past or among them.
+    expect((await plan()).project.plan.items.filter((i) => i.level === "phase").map((i) => i.name)).toEqual(["Design", "Build"]);
+  });
+
+  it("a workstream can be linked to a phase, and the link taken off again", async () => {
+    await edit(leader, "Alpha now counts toward Build", [{ fn: "setItemPhase", args: ["$ds", projectId, alpha, build] }]);
+    expect(item(await plan(), alpha)?.parentId).toBe(build);
+    await edit(leader, "Alpha by its dates", [{ fn: "setItemPhase", args: ["$ds", projectId, alpha, ""] }]);
+    expect(item(await plan(), alpha)?.parentId ?? null).toBeNull();
+  });
+
+  it("removing a workstream takes its drafts and deliverables; their tasks go back to Not in the plan yet; Undo brings it back", async () => {
+    draftTask = await task(leader, projectId, { title: "Sketch the onboarding flow", dueDate: addDays(today, 14) });
+    const add = await edit(leader, "draft", [{ fn: "addMicroInCell", args: ["$cfg", "$ds", projectId, alpha, thisWeek + 2, "Onboarding sketched", null, {}] }]);
+    const draft = micros(add.json as Plan).find((m) => m.title === "Onboarding sketched")!;
+    expect(draft.status).toBe("proposed");
+    await edit(leader, "placed", [{ fn: "placeTask", args: ["$cfg", "$ds", draftTask, draft.id] }]);
+    const label = "Removed: Alpha · its task is back in Not in the plan yet";
+    const r = await edit(leader, label, [{ fn: "deletePlanItem", args: ["$ds", projectId, alpha] }]);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    // Words a header cannot carry as they are (·, ’) go encoded, so the Undo message reads exactly as sent.
+    expect(r.headers.get("x-undo-label-enc")).toBe("1");
+    expect(decodeURIComponent(r.headers.get("x-undo-label")!)).toBe(label);
+    const p = r.json as Plan;
+    expect(item(p, alpha)).toBeUndefined();
+    expect(p.project.deliverables.some((d) => d.activityId === alpha)).toBe(false);
+    expect(p.project.unplanned.map((t) => t.id)).toContain(draftTask);
+    const got = await leader.c.get(`/api/tasks/${draftTask}`);
+    expect(got.json.task.deletedAt ?? null).toBeNull();
+    const u = await leader.c.post(`/api/actions/${r.headers.get("x-undo-id")}/undo`, {});
+    expect(u.status, JSON.stringify(u.json)).toBe(200);
+    const back = await plan();
+    expect(item(back, alpha)?.name).toBe("Alpha");
+    expect(micros(back).find((m) => m.id === draft.id)?.tasks.map((t) => t.id)).toEqual([draftTask]);
+    expect(back.project.unplanned.map((t) => t.id)).not.toContain(draftTask);
+  });
+
+  it("a workstream with promised work on it is not removed", async () => {
+    const before = await plan();
+    const words = acts(before).find((i) => micros(before).some((m) => m.commitments.length && (before.project.deliverables.find((d) => d.micros.includes(m))?.activityId === i.id)))!;
+    expect(words).toBeTruthy();
+    await edit(leader, "Removed", [{ fn: "deletePlanItem", args: ["$ds", projectId, words.id] }]);
+    expect(item(await plan(), words.id)?.name).toBe(words.name);
+  });
+
+  it("a Viewer cannot change the order, the link or remove", async () => {
+    const r = await edit(viewer, "x", [{ fn: "movePlanItem", args: ["$ds", projectId, beta, 1] }]);
+    expect(r.status).toBe(403);
+  });
+});
