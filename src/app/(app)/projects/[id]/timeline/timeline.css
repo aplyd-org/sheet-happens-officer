@@ -589,8 +589,9 @@ textarea.editinput { min-height: 64px; }
 .pg-headstack .hoursnum .numlink { white-space: nowrap; }
 
 /* ───── round 6 ───── */
-.pg-cell.coming { color: var(--text-3); }
-.pg-cell.coming .pg-cellv { font-weight: 500; background: transparent; }
+.pg-cell.coming { color: var(--text-2); }
+/* Tasks by aplyd: a coming week reads "0/1" on the same white chip as this week's, in grey (not yet judged). */
+.pg-cell.coming .pg-cellv { font-weight: 600; background: var(--surface); }
 .k-week.coming { color: var(--text-3); font-weight: 500; }
 .k-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
 .k-block.draft { border-style: dashed; background: var(--surface); }

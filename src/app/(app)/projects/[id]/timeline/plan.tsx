@@ -1311,11 +1311,11 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                                   onDoubleClick={(e) => { if (clickTimer.current) clearTimeout(clickTimer.current); if (!canMove) return; e.stopPropagation(); placeAt(it.id, weekAt(e.clientX, e.currentTarget.parentElement!)); }}>
                                   <div className="pg-fill" style={{ width: `${Math.round((r?.fill ?? 0) * 100)}%` }} />
                                   {colW >= 22 && !compact && Array.from({ length: v.end - v.start + 1 }, (_, i) => v.start! + i).map((w) => {
-                                    // Live: this week and earlier show done of promised; a coming week shows how many are planned.
+                                    // Every week shows done of planned ("2/2", and "0/1" for a week still to come), on the same white chip.
                                     const inWeek = weekItems(ms, w, ds.current);
                                     const ok = inWeek.filter((m) => m.commitments.find((c) => c.week === w)?.outcome === 'achieved').length;
                                     const coming = w > ds.current;
-                                    const label = !inWeek.length ? '' : coming ? String(inWeek.length) : `${ok}/${inWeek.length}`;
+                                    const label = !inWeek.length ? '' : `${ok}/${inWeek.length}`;
                                     // Judged only once its week is over (weekOver): this week shows green when all is done, else no colour.
                                     const color = !inWeek.length || w > ds.current ? undefined : ok === inWeek.length ? kept('green') : !weekOver(ds, w) ? undefined : ok === 0 ? kept('red') : kept('amber');
                                     const vars = { date: short(ds.weeks[w].start), n: inWeek.length, done: ok };
