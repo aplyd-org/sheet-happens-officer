@@ -607,9 +607,6 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
   };
   // "N weeks later/earlier", and why a bar stops where it does (it covers what is promised, done or delivered on it).
   const shiftWords = (n: number) => fill(t(n > 0 ? 'shift_later' : 'shift_earlier', Math.abs(n)), { n: Math.abs(n) });
-  /** Moved from its fixed plan: how far, by its end (else its start); 0 = on plan. */
-  const offPlan = (it: PlanItem) => (it.plannedStart === undefined || it.plannedEnd === undefined || it.start === null || it.end === null || !M.itemFixed(cfg, ds, p, it) ? 0
-    : it.end !== it.plannedEnd ? it.end - it.plannedEnd : it.start - it.plannedStart);
   const stopText = (it: PlanItem, side: 'lo' | 'hi', lim: MoveLimits) => {
     const why = side === 'lo' ? lim.loWhy : lim.hiWhy;
     const w = (side === 'lo' ? lim.lo : lim.hi) ?? ds.current;
@@ -1245,8 +1242,9 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                     const status = !r ? '' : r.pushedBy && r.late > 0 ? t('pushed_by', r.late).replace('{n}', String(r.late)).replace('{name}', r.pushedBy.name)
                       : r.late > 0 && r.fill < 1 ? `${r.late} ${r.late === 1 ? t('day_late_word') : t('days_late_word')}`
                       : r.fill >= 1 && r.total > 0 && r.ownLate > 0 ? t(r.ownLate === 1 ? 'finished_late_one' : 'finished_late').replace('{n}', String(r.ownLate))
-                      // Moved from its fixed dates and not finished: one fact says how far, as lateness would.
-                      : r.fill < 1 && offPlan(it) ? fill(t('ws_moved_fact'), { shift: shiftWords(offPlan(it)) }) : '';
+                      // Tasks by aplyd: no "N weeks earlier/later than planned" under the name; a moved bar's planned dates
+                      // still show as its faint outline, with the shift on pointing.
+                      : '';
                     // Counts of micro achievements, so the number equals the list the row opens to.
                     // Tasks by aplyd: says what is counted (micro achievements, never tasks).
                     const doneText = r && r.totalN > 0 ? fill(t('ws_progress', r.totalN), { done: r.doneN, n: r.totalN }) : '';
