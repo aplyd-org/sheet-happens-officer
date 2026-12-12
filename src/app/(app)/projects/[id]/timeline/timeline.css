@@ -1,0 +1,527 @@
+/* Timeline tab styles. Everything sits inside one scope block: .tlx is the tab, .tlx-portal is what it draws on top of the
+   page (row menus, colour swatches, the landing and phase tips). The tripled class only raises the weight of these rules
+   above the page's own; it selects the same elements. Each nested rule compiles to ":is(.tlx…) <selector>".
+   Rules that set the same thing on the same element keep their order (the later one wins), so move sections with care.
+   Checked by tests/timeline-css.test.ts; the look is compared with the scripts in tests/timeline-ui (how to run: top of each script). */
+.tlx.tlx.tlx, .tlx-portal.tlx-portal.tlx-portal {
+  /* ───── Tokens ───── */
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f1f3f6;
+  --border: #e3e6eb;
+  --border-strong: #cfd4dc;
+  --text: #1b1f24;
+  --text-2: #5a6270;
+  --text-3: #8a919c;
+  --accent: #2f5fd0;
+  --accent-soft: #e8eefc;
+  --focus: #2f5fd0;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
+  --shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.18);
+  --radius: 10px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  box-sizing: border-box;
+
+  /* ───── Page reset ─────
+     The app's own stylesheets use some of the same class names for other things; the tab's look is set here. */
+  & *, & *::before, & *::after { box-sizing: border-box; }
+  a { color: inherit; text-decoration: none; }
+  a:hover { color: var(--accent); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+  /* .btn: app.css makes it a tall navy button (and 44px high on touch screens). */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px; min-height: 0;
+    padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface);
+    color: var(--text); font-size: inherit; font-weight: 500; line-height: inherit; white-space: nowrap;
+  }
+  .btn:hover { background: var(--surface-2); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.ghost { border-color: transparent; background: transparent; }
+  .btn.sm { padding: 3px 8px; font-size: 12px; }
+  /* .card: app.css gives it 18px padding and its own border. */
+  .card { padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .card > .cardbody { padding: 14px 16px; }
+  /* .empty: app.css centres an empty-state message in 40px of padding; here it is an empty week figure or a "—". */
+  .empty { text-align: inherit; color: var(--text-3); padding: 8px 0; }
+  /* .sel: app.css sizes the task list's tick column with it; here it marks the selected row. */
+  .sel { width: auto; min-width: 0; height: auto; margin: 0; flex: initial; place-items: normal; cursor: inherit; }
+
+  /* ───── Helpers ───── */
+  .muted { color: var(--text-2); }
+  .faint { color: var(--text-3); }
+  .small { font-size: 12px; }
+  .nowrap { white-space: nowrap; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .wrap { flex-wrap: wrap; }
+  .right { margin-left: auto; }
+  .h4 { font-size: 13px; font-weight: 650; margin: 18px 0 6px; color: var(--text); }
+  .kv { display: grid; grid-template-columns: 140px 1fr; gap: 8px 16px; }
+  .kv dt { color: var(--text-2); }
+  .kv dd { margin: 0; }
+  @media (max-width: 700px) { .kv { grid-template-columns: 1fr; } }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .health { display: inline-flex; align-items: center; gap: 6px; font-weight: 550; white-space: nowrap; font-size: 12.5px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: var(--c); flex: none; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 500;
+    background: color-mix(in srgb, var(--c) 14%, transparent); color: color-mix(in srgb, var(--c) 80%, var(--text));
+    border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); white-space: nowrap;
+  }
+  .chip.answer { font-weight: 600; }
+
+  /* ───── Controls: links that look like text, boxes to type in, choice pills ───── */
+  .select { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); }
+  .numlink { border: none; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; border-bottom: 1px dotted var(--border-strong); }
+  .numlink:hover { color: var(--accent); border-bottom-color: var(--accent); }
+  .linkbtn { border: none; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+  .linkbtn:hover { color: var(--accent); text-decoration: underline; }
+  .linkbtn.title { font-weight: 600; }
+  .infowrap { position: relative; display: inline-flex; vertical-align: middle; }
+  .info {
+    width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--surface);
+    font: italic 600 10px/13px Georgia, serif; color: var(--text-2); padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .info:hover, .info[aria-expanded=true] { border-color: var(--accent); color: var(--accent); }
+  .infopop {
+    position: absolute; z-index: 60; top: 20px; left: -8px; width: 300px; padding: 10px 12px; border-radius: 8px;
+    background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg);
+    font-size: 12.5px; font-weight: 400; line-height: 1.45; color: var(--text); white-space: normal; text-align: left; text-transform: none;
+  }
+  .infopop b { display: block; font-size: 11px; color: var(--text-2); margin-top: 6px; }
+  .infopop b:first-child { margin-top: 0; }
+  .editable { cursor: text; border-bottom: 1px dashed transparent; }
+  .editable:hover { border-bottom-color: var(--border-strong); background: var(--surface-2); }
+  .editinput { font: inherit; width: 100%; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--accent); background: var(--surface); }
+  textarea.editinput { min-height: 64px; }
+  .inlineselect { font: inherit; font-size: 12px; border: 1px solid transparent; background: transparent; color: inherit; padding: 1px 2px; border-radius: 5px; max-width: 180px; }
+  .inlineselect:hover { border-color: var(--border-strong); background: var(--surface); }
+  .addline { width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px dashed var(--border-strong); background: transparent; margin-top: 6px; }
+  .addline:focus { border-style: solid; border-color: var(--accent); background: var(--surface); }
+  .taps { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  .tap {
+    border: 1px solid color-mix(in srgb, var(--c) 45%, var(--border)); background: var(--surface); color: var(--text-2);
+    padding: 5px 10px; border-radius: 99px; font-size: 12.5px; font-weight: 550; min-height: 32px;
+  }
+  .tap:hover { background: color-mix(in srgb, var(--c) 10%, var(--surface)); }
+  .tap.on { background: var(--c); border-color: var(--c); color: #fff; }
+  .chiptap { min-height: 26px; padding: 2px 9px; font-size: 12px; font-weight: 500; }
+  .proofdrop { display: inline-flex; align-items: center; gap: 4px; border: 1px dashed var(--border-strong); border-radius: 8px; padding: 2px 6px; }
+  .proofdrop.over { border-color: var(--accent); background: var(--accent-soft); }
+  .fieldbox { padding: 2px 6px; border: 1px solid var(--border-strong); border-radius: 5px; font-size: 12.5px; background: var(--surface); }
+  /* A required box left empty. After .addline:focus, so it stays amber while typing. */
+  .addline.wrong, .select.wrong, .fieldbox.wrong { border-color: #d97706; box-shadow: 0 0 0 2px color-mix(in srgb, #d97706 25%, transparent); }
+
+  /* ───── Answer area: Done / Postpone pills beside a block, and in panels ───── */
+  .outcome { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; max-width: 100%; }
+  .outcome .taps { justify-content: flex-end; }
+  @media (max-width: 800px) {
+    .outcome { align-items: flex-start; }
+    .outcome .taps { justify-content: flex-start; }
+  }
+
+  /* ───── Plan frame: one page scroll; the header rides at the top of the window, the plan scrolls sideways ───── */
+  .plangrid { position: relative; }
+  .pg-headwrap { position: sticky; top: 0; z-index: 8; overflow: hidden; border: 1px solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--surface-2); }
+  .pg-scroll { overflow: auto; overflow-y: hidden; overscroll-behavior: contain; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 8px 8px; }
+  .pg-body { position: relative; }
+
+  /* ───── Header: months, then weeks (or days) ───── */
+  .pg-head { display: grid; position: sticky; top: 0; z-index: 5; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+  .pg-headlabel { border-right: 1px solid var(--border); position: sticky; left: 0; background: var(--surface-2); z-index: 6; }
+  .pg-years { display: block; padding: 4px 10px; font-size: 11px; font-weight: 650; color: var(--text-2); }
+  .pg-months, .pg-weeks { display: flex; }
+  .pg-months > div { font-size: 11px; font-weight: 650; color: var(--text-2); padding: 4px 4px; border-left: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: clip; }
+  .pg-weeks > div { font-size: 10.5px; color: var(--text-3); text-align: center; padding: 2px 0; border-left: 1px solid var(--border); }
+  .pg-weeks > div.now { color: var(--accent); font-weight: 700; }
+  /* Days: .pg-days is also .pg-weeks. */
+  .pg-days > div { font-size: 10px; padding: 2px 0; }
+  .pg-days > div.wk { border-left-color: var(--border-strong); }
+
+  /* ───── Grid lines and today ───── */
+  .pg-grid { position: absolute; inset: 0; pointer-events: none; }
+  .pg-grid > div { position: absolute; top: 0; bottom: 0; border-left: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+  .pg-grid > div.now { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  /* After .now: a weekend day of this week stays weekend-shaded. */
+  .pg-days > div.we, .pg-grid > div.we { background: color-mix(in srgb, var(--text) 4%, transparent); }
+  .pg-grid > div.day { border-left-color: color-mix(in srgb, var(--border) 35%, transparent); }
+  .pg-grid > div.day.wk { border-left-color: color-mix(in srgb, var(--border) 90%, transparent); }
+  .pg-grid > div.nob { border-left: 0; }
+  /* Written as .pg-grid > .pg-today so it outranks ".pg-grid > div" (no grid line on today's line). */
+  .pg-grid > .pg-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); opacity: 0.55; border: none; }
+
+  /* ───── Rows and the names column ───── */
+  .pg-row { display: grid; position: relative; border-bottom: 1px solid var(--border); min-height: 42px; }
+  /* The names column stays on top while the chart scrolls sideways under it; still under the pinned header and menus. */
+  .pg-label { padding: 6px 10px; border-right: 1px solid var(--border); position: sticky; left: 0; background: var(--surface); z-index: 7; min-width: 0; overflow: hidden; }
+  .pg-track { position: relative; touch-action: pan-y; }
+  .pg-band { background: color-mix(in srgb, var(--surface-2) 60%, transparent); min-height: 38px; }
+  .pg-band .pg-label { background: var(--surface-2); }
+  .pg-band .pg-label .addline { margin-top: 4px; width: 100%; }
+  .pg-open > .pg-label, .pg-open { background: color-mix(in srgb, var(--accent) 4%, var(--surface)); }
+  /* Rows under an open workstream, and the "Workstreams" heading row, share one light background. */
+  .pg-grouphead { min-height: 24px; background: color-mix(in srgb, var(--surface-2) 35%, var(--surface)); }
+  .pg-grouphead .pg-label { padding-top: 4px; padding-bottom: 2px; display: flex; align-items: center; background: var(--surface-2); }
+  .pg-mrow { min-height: 44px; background: color-mix(in srgb, var(--surface-2) 35%, var(--surface)); }
+  .pg-trow { min-height: 30px; background: color-mix(in srgb, var(--surface-2) 35%, var(--surface)); }
+  .pg-trow .pg-label, .pg-fold .pg-label, .pg-addrow .pg-label { display: flex; align-items: center; }
+  .pg-trow .addline, .pg-addmicro .addline { margin: 0; padding: 3px 8px; font-size: 12.5px; }
+  .pg-fold { cursor: pointer; min-height: 28px; background: color-mix(in srgb, var(--surface-2) 35%, var(--surface)); }
+  .pg-addmicro { min-height: 58px; background: color-mix(in srgb, var(--surface-2) 35%, var(--surface)); }
+  .pg-addmicro .select.sm { padding: 1px 4px; font-size: 12px; }
+  .pg-addrow .addline { margin: 0; }
+  .pg-ghostrow { opacity: 0.45; }
+  .pg-ghostrow .pg-label { background: var(--surface); }
+  /* Indents in the names column: micro achievement rows, then task rows. */
+  .pg-ind1 { padding-left: 26px; }
+  .pg-ind2 { padding-left: 46px; }
+  .pg-arrow {
+    width: 24px; height: 24px; min-width: 24px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+    padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--text-2); cursor: pointer; font-size: inherit; line-height: 1;
+  }
+  .pg-arrow:hover { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--accent); }
+  .pg-arrow:focus-visible { outline: 2px solid var(--focus); }
+  .pg-arrow svg { transition: transform 0.15s ease; }
+  .pg-arrow.open svg { transform: rotate(90deg); }
+  .pg-sub { margin-left: 28px; line-height: 1.35; }
+  .pg-mrow .pg-sub { margin-left: 38px; }
+  .pg-mname { font-size: 13px; font-weight: 600; text-align: left; min-width: 0; line-height: 1.3; }
+  /* A workstream's or micro achievement's name is one line, cut with "…" (the full name on pointing), so every row of a
+     level is the same height however long its name. */
+  .pg-label .pg-mname, .pg-label .row > .editable.title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+  .pg-tname { font-size: 12.5px; text-align: left; min-width: 0; line-height: 1.3; }
+  .pg-tname.struck { text-decoration: line-through; color: var(--text-3); }
+  .pg-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  /* The micro achievement a clicked week points to. */
+  .pg-mrow.pg-hl > .pg-label, .pg-mrow.pg-hl > .pg-track { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+  /* The grip takes no room: drawn over the row's left edge, inside the sticky label. */
+  .pg-grip {
+    position: absolute; left: 6px; top: 50%; transform: translateY(-50%); cursor: grab; color: var(--text-2); font-size: 14px; font-weight: 700;
+    line-height: 1; letter-spacing: -3px; padding: 3px 4px 3px 2px; border-radius: 4px; user-select: none; touch-action: none; z-index: 1;
+  }
+  .pg-grip:hover { background: var(--surface-2); color: var(--text); }
+  /* Where a held row would land. */
+  .pg-row.drop-above { box-shadow: inset 0 2px 0 var(--accent); }
+  .pg-row.drop-below { box-shadow: inset 0 -2px 0 var(--accent); }
+  .pg-row.drop-into { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .pg-drawhint { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); pointer-events: none; white-space: nowrap; }
+  /* The one line on an empty plan: start from a template. */
+  .pg-startline { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); white-space: nowrap; color: var(--text-2); }
+
+  /* ───── Phases (bands) ───── */
+  .pg-phase {
+    position: absolute; top: 6px; bottom: 6px; border-radius: 6px; background: color-mix(in srgb, var(--c) 22%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--c) 60%, transparent); display: flex; align-items: center; padding: 0 10px; font-size: 12.5px; font-weight: 600; overflow: hidden; white-space: nowrap; touch-action: none; cursor: pointer;
+  }
+  .pg-phase.ghost, .pg-bar.ghost { --c: var(--accent); opacity: 0.45; border-style: dashed; }
+  .pg-name { position: relative; z-index: 1; }
+  /* A long phase name is cut with "…"; pointed at, its name and dates show over it (.pg-phasetip). */
+  .pg-phase .pg-name { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The edges that are dragged (phases and bars). */
+  .pg-handle { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 1; touch-action: none; }
+  .pg-handle.l { left: 0; }
+  .pg-handle.r { right: 0; }
+  .pg-handle:hover { background: color-mix(in srgb, var(--c, var(--accent)) 35%, transparent); }
+  .pg-namer { position: absolute; top: 4px; z-index: 5; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--accent); background: var(--surface); min-width: 160px; }
+  /* A phase is a button: clicked, it is selected (only its workstreams show) and drawn with a stronger edge. */
+  .pg-phase:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .pg-phase.on { border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 34%, var(--surface)); }
+  /* No phase yet: the band says it can be drawn on. */
+  .pg-bandhint { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--text-3); pointer-events: none; }
+  /* The selected phase's line above the chart: what is shown, its actions, and Show all. */
+  .pg-phasebar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 12.5px; }
+  .pg-phasebar .right { margin-left: auto; }
+  .pg-phasedot { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
+  .pg-phasename-edit { padding: 2px 6px; border: 1px solid var(--accent); border-radius: 5px; background: var(--surface); font: inherit; min-width: 200px; }
+  /* Under a workstream's name where phases overlap at its start: which one it is in. */
+  .pg-phaseask { margin-top: 2px; color: var(--text-2); white-space: normal; }
+
+  /* ───── Workstream bars and week figures ───── */
+  .pg-bar {
+    position: absolute; top: var(--bar-top); height: var(--bar-h); border-radius: 6px; background: color-mix(in srgb, var(--c) 9%, var(--surface));
+    border: 1.5px solid var(--c); overflow: hidden; cursor: pointer; touch-action: none;
+  }
+  .pg-bar.movable { cursor: grab; }
+  /* A moved bar's planned dates: a faint outline. */
+  .pg-bar.planned { background: none; border: 1.5px dashed var(--border-strong); }
+  .pg-fill { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--c) 62%, var(--surface)); }
+  /* One week's figure ("2/3") on the bar. */
+  .pg-cell { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border-left: 1px dotted color-mix(in srgb, var(--c) 40%, transparent); z-index: 1; text-shadow: none; }
+  .pg-cell.empty { background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--text-3) 22%, transparent) 4px 5px); }
+  .pg-cell.coming { color: var(--text-2); }
+  .pg-cellv { background: color-mix(in srgb, var(--surface) 88%, transparent); padding: 0 3px; border-radius: 3px; line-height: 13px; }
+  /* A coming week reads "0/1" on the same white chip as this week's, in grey (not yet judged). */
+  .pg-cell.coming .pg-cellv { font-weight: 600; background: var(--surface); }
+  .pg-adddel { position: absolute; top: 3px; z-index: 3; border: 1px dashed var(--border-strong); background: var(--surface); border-radius: 6px; font-size: 11px; padding: 1px 5px; color: var(--text-2); cursor: pointer; }
+  .pg-adddel:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ───── Week blocks (micro achievements), task marks, earlier weeks ───── */
+  .pg-block { position: absolute; top: 9px; height: 20px; border-radius: 4px; border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 22%, var(--surface)); z-index: 2; cursor: pointer; touch-action: none; }
+  .pg-block.done { background: var(--c); }
+  .pg-block.draft { border-style: dashed; background: var(--surface); }
+  .pg-block.movable { cursor: grab; }
+  /* Where a postponed block was first promised (↷), or reopened (↺). */
+  .pg-was { position: absolute; top: 9px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #c2410c; border: 1px dashed #c2410c; border-radius: 4px; opacity: 0.8; z-index: 1; }
+  .pg-was.reopened { color: #d69e2e; border-color: #d69e2e; }
+  .pg-taskdot { position: absolute; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--c); opacity: 0.6; cursor: help; }
+  /* Open work moves; done work is locked (and says so). */
+  .pg-block.locked, .pg-taskdot:not(.movable) { cursor: not-allowed; }
+  .pg-taskdot.movable { cursor: ew-resize; }
+  .pg-foldspan { position: absolute; top: 50%; height: 6px; margin-top: -3px; border-radius: 3px; background: repeating-linear-gradient(90deg, var(--border-strong) 0 6px, transparent 6px 10px); }
+  .pg-landing { position: absolute; top: 9px; height: 20px; border: 1.5px dashed var(--accent); border-radius: 4px; background: var(--accent-soft); }
+
+  /* ───── Deliverables: diamonds and their labels ─────
+     The diamond and label share one line below the bar (--mark-y, --line-h: markers.ts ROW), so a label placed left of
+     its diamond never touches its own bar and the row is always tall enough for it. Every diamond on the chart is drawn "low big" (the only kind); several in one place are "many". */
+  .pg-marker { position: absolute; top: var(--mark-y); width: 16px; height: 16px; margin: -8px 0 0 -8px; transform: rotate(45deg); background: var(--surface); border: 2px solid var(--text); z-index: 2; cursor: pointer; touch-action: none; }
+  .pg-marker.done { background: #2f9e5b; border-color: #2f9e5b; }
+  .pg-marker.many { width: 18px; height: 18px; margin: -9px 0 0 -9px; display: flex; align-items: center; justify-content: center; }
+  .pg-mcount { transform: rotate(-45deg); font-size: 11px; font-weight: 800; color: var(--text); line-height: 1; }
+  .pg-marker.done .pg-mcount { color: #fff; }
+  .pg-dlabel {
+    position: absolute; top: calc(var(--mark-y) - var(--line-h) / 2); height: var(--line-h); z-index: 3; display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border-radius: 4px;
+    font-size: 12px; line-height: 16px; white-space: nowrap; overflow: visible; background: var(--surface); box-shadow: 0 0 0 1px var(--border);
+  }
+  /* One line high, whatever is in it: nothing inside may make the label taller than its line. */
+  .pg-dlabel > * { max-height: var(--line-h); }
+  /* While its date is edited the label keeps the box's full width: max-width here must beat the label's own inline max-width. */
+  .pg-dlabel:has(.dateeditwrap) { max-width: none !important; z-index: 6; overflow: visible; }
+  .pg-dname { font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+  .pg-dname-edit { font-size: 12px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 4px; width: 180px; }
+  .pg-dstate { color: var(--text-2); }
+  /* The date in the lateness colour when its days late are already on the workstream's line. */
+  .pg-dstate.latecol .dateedit { color: inherit; }
+  .pg-dmore { font-size: 11.5px; font-weight: 600; color: var(--accent); }
+  /* ✎ sits outside the label: right of it, or left of a label drawn left of its diamond (never over the diamond). */
+  .pg-ren { border: none; background: none; padding: 0 2px; color: var(--text-3); cursor: pointer; opacity: 0; font-size: 11px; }
+  .pg-dlabel .pg-ren { position: absolute; right: -16px; top: 0; background: var(--surface); border-radius: 3px; }
+  .pg-dlabel.left .pg-ren { right: auto; left: -16px; }
+  /* "Mark delivered" on the label: its size here must beat the inline min-height and padding MarkDelivered sets. */
+  .pg-dlabel .pg-dmark { display: inline-flex; margin-left: 4px; }
+  .pg-dlabel .pg-dmark .tap { min-height: var(--line-h) !important; max-height: var(--line-h); padding: 0 8px !important; font-size: 11.5px; }
+  .pg-dlabel .pg-dlink { display: inline-flex; }
+  .pg-dlabel .pg-dlink .linkbtn { font-size: 11.5px; }
+  /* "+ link" takes no room at rest and opens out on pointing or focus (see Hover reveal); one text line high. */
+  .pg-dlabel .pg-dlink.hov { max-width: 0; overflow: hidden; transition: opacity 0.12s, max-width 0.12s; }
+  .pg-dlabel .proofdrop { padding: 0 4px; gap: 2px; border-radius: 4px; height: 18px; line-height: 16px; }
+  .pg-dlabel .proofdrop > * { min-height: 0; line-height: 16px; }
+  .pg-dlabel .proofdrop .btn { height: 16px; padding: 0 2px; font-size: 11px; }
+  /* The date: a dotted link; edited, a date box that keeps its full width. */
+  .dateedit { text-decoration: underline dotted; }
+  .dateeditwrap { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+  /* After .fieldbox (same element). */
+  .dateinput { flex: none; width: 124px; min-width: 124px; height: 22px; min-height: 0; margin: 0; padding: 0 4px; font-size: 11.5px; }
+  /* Adding a deliverable: name and date on one line, over the row. */
+  .pg-adder { position: absolute; top: 4px; z-index: 6; display: inline-flex; gap: 4px; align-items: center; background: var(--surface); border: 1px solid var(--accent); border-radius: 8px; padding: 3px 4px; box-shadow: var(--shadow-lg); }
+
+  /* ───── Answer area beside a block ─────
+     Floats over the row and never sets its height, so every micro achievement row is the same height. A question still
+     to answer (this week's Done / Postpone) shows; once answered, the answer and its follow-ups (Reopen, proof) show on
+     pointing or focus. No wider than what it shows: the box around it is see-through and lets clicks through. */
+  .pg-outcome { position: absolute; top: 0; z-index: 4; max-width: none; padding: 4px 0; background: transparent; border-radius: 6px; pointer-events: none; }
+  .pg-outcome.answered { visibility: hidden; }
+  .pg-mrow:hover .pg-outcome.answered, .pg-mrow:focus-within .pg-outcome.answered, .pg-mrow.sel .pg-outcome.answered, .pg-mrow.tsel .pg-outcome.answered { visibility: visible; }
+  .pg-outcome.answered > .outcome { box-shadow: 0 0 0 1px var(--border); }
+  .pg-outcome .taps { line-height: 1; }
+  .pg-outcome .tap { padding: 2px 9px; font-size: 12px; min-height: 26px; }
+  .pg-outcome .outcome { align-items: flex-start; }
+  .pg-outcome .outcome .taps { justify-content: flex-start; flex-wrap: wrap; }
+  .pg-outcome > .outcome { width: fit-content; max-width: 100%; background: var(--surface); border-radius: 6px; padding: 4px 6px; pointer-events: auto; }
+  /* Placed left of its block (no room on the right): it sits against the block. */
+  .pg-outcome.onleft { display: flex; justify-content: flex-end; }
+  .pg-outcome.onleft .outcome { align-items: flex-end; }
+  .pg-outcome.onleft .outcome .taps, .pg-outcome.onleft .outcome > .row { justify-content: flex-end; }
+  /* "change" is no larger or darker than the pill beside it. */
+  .pg-outcome .linkbtn.chg { font-size: 11.5px; font-weight: 400; color: var(--text-3); }
+  .pg-outcome .linkbtn.chg:hover { color: var(--accent); }
+  .reopenbtn { font-size: 12px; }
+  .tap.quiet { opacity: 0.85; }
+  /* A link marked small and faint is small and faint ("font: inherit" on .linkbtn otherwise wins). */
+  .linkbtn.small { font-size: 12px; }
+  .linkbtn.faint { color: var(--text-3); }
+
+  /* ───── Toolbar: Track | Edit plan, Days / Weeks / Months, Today ───── */
+  .pg-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; min-height: 30px; }
+  .pg-toolbar > .pg-mode, .pg-toolbar > .pg-scale { align-self: center; }
+  .pg-toolbar > .btn { align-self: center; height: 28px; padding: 0 11px; font-size: 12.5px; }
+  /* While Edit plan is on the switch is filled, so nobody edits by accident. */
+  .pg-mode { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; }
+  .pg-mode .seg { display: inline-flex; overflow: hidden; border-radius: 8px; padding: 4px 11px; font-size: 12.5px; background: transparent; border: 0; color: var(--text-2); cursor: pointer; }
+  .pg-mode .seg + .seg { border-left: 1px solid var(--border-strong); }
+  .pg-mode .seg.on { background: var(--surface-2, var(--surface)); color: var(--text); font-weight: 600; }
+  .pg-mode.editing { border-color: #b45309; box-shadow: 0 0 0 2px color-mix(in srgb, #b45309 22%, transparent); }
+  .pg-mode.editing .seg.on { background: #b45309; color: #fff; }
+  /* Days / Weeks / Months. The app sets its own select arrow and right padding with !important (select-controls.css);
+     the !important here keeps the tracker's small arrow and padding on this one control. */
+  .pg-scale {
+    appearance: none; height: 28px; min-height: 0; margin: 0; padding: 0 24px 0 11px !important;
+    font: inherit; font-size: 12.5px; line-height: 26px; font-weight: 500; color: var(--text); vertical-align: middle;
+    border: 1px solid var(--border-strong); border-radius: 8px; background-color: var(--surface); cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235a6270' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+    background-repeat: no-repeat !important; background-position: right 9px center !important; background-size: 10px 6px !important;
+  }
+  .pg-scale:hover { background-color: var(--surface-2); }
+  .pg-scale:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+  /* ───── Key (folded behind one button at the bottom left) ───── */
+  .keyfold { margin-top: 8px; }
+  .keyfold .keybtn { color: var(--text-2); }
+  .pg-key { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; align-items: center; }
+  .keyfold .pg-key { margin-top: 6px; }
+  .pg-key > span { display: inline-flex; align-items: center; gap: 6px; }
+  .k-head { font-weight: 650; color: var(--text-2); }
+  .k-name { cursor: help; }
+  .k-word { border-bottom: 1px dotted var(--text-3); }
+  .k-band { display: inline-block; width: 34px; height: 12px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--c) 60%, transparent); background: color-mix(in srgb, var(--c) 22%, var(--surface)); }
+  .k-bar { display: inline-block; width: 34px; height: 12px; border: 1.5px solid var(--c, var(--accent)); border-radius: 4px; background: color-mix(in srgb, var(--c, var(--accent)) 9%, var(--surface)); position: relative; overflow: hidden; }
+  .k-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 55%; background: color-mix(in srgb, var(--c, var(--accent)) 62%, var(--surface)); }
+  .k-dia { display: inline-block; width: 9px; height: 9px; transform: rotate(45deg); border: 2px solid var(--text); background: var(--surface); }
+  .k-dia.done { background: #2f9e5b; border-color: #2f9e5b; }
+  .k-week { font-size: 10.5px; font-weight: 700; color: #2f9e5b; border: 1px dotted var(--border-strong); padding: 0 4px; border-radius: 3px; }
+  /* The same look as a coming week's figure on the bar (.pg-cell.coming .pg-cellv). */
+  .k-week.coming { color: var(--text-2); font-weight: 600; background: var(--surface); }
+  .k-block { display: inline-block; width: 14px; height: 11px; border-radius: 3px; border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 22%, var(--surface)); }
+  .k-block.draft { border-style: dashed; background: var(--surface); }
+  .k-block.done { background: var(--c); }
+  .k-check { display: inline-block; width: 11px; height: 11px; border-radius: 2px; border: 1.5px solid var(--text-2); }
+  .k-was { display: inline-flex; width: 14px; height: 12px; align-items: center; justify-content: center; font-size: 11px; color: #c2410c; border: 1px dashed #c2410c; border-radius: 3px; }
+  .k-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+  .k-planned { display: inline-block; width: 34px; height: 12px; border: 1.5px dashed var(--border-strong); border-radius: 4px; }
+  .k-moved { display: inline-flex; width: 14px; height: 12px; align-items: center; justify-content: center; font-size: 11px; color: var(--text-3); }
+
+  /* ───── Task rows (in the names column and in panels) ─────
+     A task's name wraps to a second line rather than being cut; its delay and initials sit on the row's right. */
+  .taskrow { width: 100%; min-width: 0; container-type: inline-size; }
+  .taskline { display: flex; align-items: flex-start; gap: 6px; min-width: 0; flex-wrap: nowrap; }
+  .taskline > input[type=checkbox] { flex: none; margin: 2px 0 0; }
+  .taskline .linkbtn.pg-tname { display: block; flex: 1 1 auto; min-width: min(16ch, 45%); text-align: left; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  .taskline .taskowner { flex: none; }
+  .taskline .tasklate { flex: none; margin-left: auto; white-space: nowrap; }
+  .taskline .fieldvals { flex: none; margin-left: auto; white-space: nowrap; display: inline-flex; align-items: center; overflow: hidden; }
+  .taskline .tvals { flex: none; margin-left: auto; display: inline-flex; }
+  .taskline .tasklate ~ .tvals { margin-left: 0; }
+  .taskline .rowmenu { flex: none; width: 26px; display: inline-flex; justify-content: flex-end; }
+  .fieldvals .editable { color: inherit; }
+  .fieldvals .addval { margin-left: 4px; }
+  .addval { border: 1px dashed var(--border-strong); background: none; border-radius: 4px; font-size: 11px; color: var(--text-3); padding: 0 5px; opacity: 0; cursor: pointer; }
+  .addval:hover { color: var(--accent); border-color: var(--accent); }
+  .hoursnum { display: inline-flex; align-items: center; gap: 4px; }
+  .hoursnum .numlink { font-weight: 500; }
+  .hoursnum .hn-b::before { content: " · "; }
+  .hoursbtn { color: var(--text-2); }
+  .donequestion { margin: 4px 0 2px 22px; padding: 4px 8px; border-left: 2px solid var(--accent); background: var(--accent-soft); border-radius: 4px; display: flex; flex-direction: column; gap: 4px; }
+  .fieldline { width: 100%; }
+  .fieldline .addline { flex: 1; min-width: 0; }
+  /* Short forms (initials, "5 h") on a narrow row; the full wording is on pointing. */
+  .own-ini, .fv-short { display: none; }
+  @container (max-width: 360px) { .own-full { display: none; } .own-ini { display: inline; } }
+  @container (max-width: 340px) {
+    .fv-full { display: none; }
+    .fv-short { display: inline; }
+    /* A missing-value prompt takes no room until hover or keyboard focus, so the ⋯ column never moves. */
+    .taskline .addval { max-width: 0; padding: 0; border-width: 0; margin: 0; overflow: hidden; white-space: nowrap; }
+    .taskrow:hover .addval, .taskrow:focus-within .addval { max-width: 120px; padding: 0 5px; border-width: 1px; margin-left: 4px; }
+  }
+  /* On the plan, and in panels, task values print in their short form. */
+  .pg-trow .fv-full { display: none; }
+  .pg-trow .fv-short { display: inline; }
+  .drawer .weeklist .taskrow .own-full, .drawer .weeklist .taskrow .fv-full { display: none; }
+  .drawer .weeklist .taskrow .own-ini, .drawer .weeklist .taskrow .fv-short { display: inline; }
+
+  /* ───── Hover reveal ─────
+     Controls that wait until needed: hidden at rest, shown while the row is pointed at, has keyboard focus inside it, or
+     is the selected row (opened last, or tapped on a touch screen). They keep their space and stay reachable by Tab. */
+  /* The row ⋯ button. ".btn.menubtn" outranks ".btn.sm" for its padding. */
+  .btn.menubtn { padding: 0 6px; min-height: 22px; line-height: 1; opacity: 0; }
+  .taskrow:hover .menubtn, .taskrow:focus-within .menubtn, .pg-row:hover .menubtn, .pg-row:focus-within .menubtn, .pg-row.sel .menubtn, .wrow:hover .menubtn, .wrow:focus-within .menubtn, .menubtn:focus-visible, .menubtn[aria-expanded=true] { opacity: 1; }
+  .taskrow:hover .addval, .taskrow:focus-within .addval, .addval:focus-visible { opacity: 1; }
+  .pg-ren:focus-visible, .pg-dlabel:hover .pg-ren { opacity: 1; }
+  .pg-row .hov, .wrow .hov, .taskrow .hov, .pg-mblock .reopenbtn.hov { opacity: 0; transition: opacity 0.12s; }
+  .pg-row:hover .hov, .pg-row:focus-within .hov, .pg-row.sel .hov, .pg-row.tsel .hov, .pg-row.tsel .menubtn,
+  .wrow:hover .hov, .wrow:focus-within .hov, .taskrow:hover .hov, .taskrow:focus-within .hov,
+  .pg-mblock:hover .reopenbtn.hov, .hov:focus-within, .hov:focus-visible, .hov:has([aria-expanded=true]) { opacity: 1; }
+  .pg-row:hover .pg-dlabel .pg-dlink.hov, .pg-row:focus-within .pg-dlabel .pg-dlink.hov, .pg-row.sel .pg-dlabel .pg-dlink.hov, .pg-row.tsel .pg-dlabel .pg-dlink.hov, .pg-dlabel .pg-dlink.hov:focus-within { max-width: 90px; }
+
+  /* ───── Floating layer: drawn on top of the page (in .tlx-portal), placed by script ───── */
+  .pg-menuwrap { position: relative; }
+  /* A row's ⋯ menu: never under rows, bars or the week header. Its top and left come from the script. */
+  .pg-menu { position: fixed; z-index: 80; display: flex; flex-direction: column; min-width: 170px; max-height: calc(100vh - 16px); overflow: auto; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow-lg); padding: 4px; }
+  .pg-menu button { border: none; background: none; text-align: left; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
+  .pg-menu button:hover { background: var(--surface-2); }
+  /* A small heading over a group of choices in a ⋯ menu. */
+  .pg-menu .pg-menuhead { display: block; padding: 8px 8px 2px; margin-top: 2px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-3); }
+  /* A phase's colours: a row of swatches beside it. */
+  .pg-swatches { position: fixed; z-index: 90; display: flex; gap: 6px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.14); }
+  .pg-swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--border); cursor: pointer; padding: 0; }
+  .pg-swatch.on, .pg-swatch:focus-visible { box-shadow: 0 0 0 2px var(--text); }
+  /* Beside the pointer while a box or a task's mark is dragged; also a cut phase name in full. */
+  .pg-landtip {
+    position: fixed; z-index: 60; pointer-events: none; background: var(--text); color: var(--surface); font-size: 12px; font-weight: 600;
+    padding: 3px 7px; border-radius: 5px; white-space: nowrap; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+  }
+  /* A phase's name and dates: above it (below it near the window's top); from its right edge in the window's right half. */
+  .pg-phasetip { max-width: min(520px, calc(100vw - 16px)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pg-phasetip.above { transform: translateY(-100%); }
+  .pg-phasetip.above.fromright { transform: translate(-100%, -100%); }
+  .pg-phasetip.below.fromright { transform: translateX(-100%); }
+  /* A task being pulled from "Not in the plan yet". */
+  .nip-ghost { position: fixed; pointer-events: none; z-index: 100; max-width: 460px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ───── Side panel (drawer) and what it shows ───── */
+  .scrim { position: fixed; inset: 0; background: rgba(10, 14, 20, 0.25); z-index: 40; }
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); z-index: 41; background: var(--surface);
+    border-left: 1px solid var(--border); box-shadow: var(--shadow-lg); display: flex; flex-direction: column;
+  }
+  .drawer header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+  .drawer header h2 { margin: 0; font-size: 16px; }
+  .drawer .body { flex: 1; overflow: auto; padding: 14px 18px 40px; }
+  .drawer .note { font-size: 12.5px; color: var(--text-2); background: var(--surface-2); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
+  .trail { margin-top: 2px; }
+  .panelbody h2 { font-size: 18px; }
+  .psec { margin-top: 18px; }
+  .psechead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .psechead h3 { font-size: 13.5px; margin: 0; display: flex; align-items: center; gap: 6px; }
+  .weeklist { display: grid; }
+  .wrow { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .wmain { flex: 1; min-width: 180px; }
+  .lockline { margin: 6px 0 2px; color: var(--text-2); }
+  .morefold { margin: 8px 0; }
+  .morefold .morebtn { color: var(--text-2); }
+  .morebody { margin-top: 6px; }
+  /* Deliverables listed in a panel. */
+  .delivrow { width: 100%; min-width: 0; padding: 2px 0; }
+  .delivrow .dname { font-weight: 600; font-size: 13px; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  .delivrow .tap, .delivrow .linkbtn { white-space: nowrap; flex: none; }
+  .dnamewrap { flex: 1 1 auto; min-width: 0; overflow: hidden; display: flex; }
+  .dia { width: 14px; height: 14px; flex: none; transform: rotate(45deg); border: 2px solid var(--text); background: var(--surface); padding: 0; cursor: pointer; margin: 0 3px; }
+  .dia.done { background: #2f9e5b; border-color: #2f9e5b; }
+  .dia.small { display: inline-block; width: 9px; height: 9px; cursor: inherit; margin: 0 4px 0 2px; }
+  .delivline2 { display: flex; gap: 5px; margin-left: 24px; align-items: center; white-space: nowrap; overflow: hidden; }
+  .delivline2 .proofdrop { gap: 2px; }
+  .delivline2 .proofdrop .btn { padding: 0 3px; min-height: 18px; font-size: 11px; }
+  .dlinks { display: inline-flex; align-items: center; gap: 3px; }
+  .dlink { text-decoration: none; font-size: 12px; }
+
+  /* ───── Not in the plan yet: the project's own tasks waiting for a micro achievement ───── */
+  .notinplan { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .nip-row.draggable { cursor: grab; }
+  .nip-row.draggable:hover { background: var(--surface-2); }
+  .nip-row.held { opacity: 0.45; }
+  .nip-row .taskline { position: relative; }
+  .nip-row .pg-grip { position: static; transform: none; flex: none; touch-action: none; }
+
+  /* ───── Toast: why something did not change, said once at the bottom ───── */
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; display: flex; gap: 12px; align-items: center;
+    padding: 10px 14px; border-radius: 10px; background: var(--text); color: var(--bg); box-shadow: var(--shadow-lg); font-size: 13px;
+  }
+}
+/* While a task is pulled from the list, nothing on the page gets selected; the grabbing cursor must beat every
+   cursor rule on the page, so it is !important. */
+body.tl-dragging, body.tl-dragging * { user-select: none; cursor: grabbing !important; }

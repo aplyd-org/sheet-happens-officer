@@ -28,6 +28,7 @@ import { apiQuery, groupTasks, isFiltered, readState, sameState, type ListState 
 import { SaveViewDialog, type SavedView } from "./SavedViews";
 import { BulkBar, type BulkResult } from "./BulkBar";
 import { canDropOnSection, completeTickAllowed, moveMenuSections } from "@/lib/approver-ui";
+import { Timeline } from "./Timeline";
 
 type T = {
   id: string; title: string; updatedAt: string; sectionId: string; priority: string; dueDate: string | null; blocked: boolean; completedAt: string | null; isIdea?: boolean;
@@ -60,7 +61,7 @@ function Inner({ id }: { id: string }) {
   const router = useRouter();
   const path = usePathname();
   const sp = useSearchParams();
-  const view = sp.get("view") === "board" ? "board" : "list";
+  const view = sp.get("view") === "board" ? "board" : sp.get("view") === "timeline" ? "timeline" : "list";
   const open = sp.get("task");
   const pr = useGet<{ project: Proj }>(`/api/projects/${id}`);
   const ls = readState(sp);
@@ -99,7 +100,11 @@ function Inner({ id }: { id: string }) {
     b.scrollTo({ left: c.offsetLeft - b.offsetLeft, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
 
-  const refresh = useCallback(() => { pr.reload(); tk.reload(); setExtra({}); }, [pr, tk]);
+  // The Timeline redraws whenever the task sheet or another view changes a task.
+  const [planTick, setPlanTick] = useState(0);
+  const refresh = useCallback(() => { pr.reload(); tk.reload(); setExtra({}); setPlanTick((n) => n + 1); }, [pr, tk]);
+  // ...and the other way: a change made on the Timeline shows in List, Board and the counts at the top.
+  const fromPlan = useCallback(() => { pr.reload(); tk.reload(); setExtra({}); }, [pr, tk]);
   const inline = useInlineEdit(refresh);
   const vw = useGet<{ views: SavedView[]; max: number }>(`/api/projects/${id}/views`);
   const [sel, setSel] = useState<Set<string>>(new Set()); // ticked tasks (SHO-US-14.11)
@@ -129,7 +134,7 @@ function Inner({ id }: { id: string }) {
     const t = q.toString();
     return `${path}${t ? `?${t}` : ""}`;
   };
-  const setView = (v: string) => router.push(urlWith({ view: v === "board" ? "board" : null, task: null }), { scroll: false });
+  const setView = (v: string) => router.push(urlWith({ view: v === "board" || v === "timeline" ? v : null, task: null }), { scroll: false });
   const openTask = (tid: string) => { const href = urlWith({ task: tid }); if (!openTaskSheet(href)) router.push(href, { scroll: false }); };
   const closeTask = () => router.replace(urlWith({ task: null }), { scroll: false });
   const views = vw.data?.views ?? [];
@@ -191,7 +196,7 @@ function Inner({ id }: { id: string }) {
   const archivedBanner = p?.archived && <div className="box warn" style={{ marginBottom: 12 }}>This project is archived and read-only.</div>;
 
   return (
-    <Page className={view === "list" ? "project-list-view" : "project-board-view"} docTitle={p?.name}
+    <Page className={view === "list" ? "project-list-view" : view === "timeline" ? "project-board-view project-timeline-view" : "project-board-view"} docTitle={p?.name}
       beforeTitle={<nav className="project-breadcrumb" aria-label="Breadcrumb"><Link href={p?.type === "DEAL" ? "/deals" : "/projects"}>{p?.type === "DEAL" ? "Deals" : "Projects"}</Link> / {p?.name ?? "…"}</nav>}
       title={p?.name ?? "…"}
       sub={p && <>{p.isVertical && <span className="chip">Vertical task board</span>}<span className="chip">You: {ROLE[p.role]}</span>{tk.data?.summary && (
@@ -203,7 +208,8 @@ function Inner({ id }: { id: string }) {
       )}</>}
       actions={<>
         {<div className="project-secondary-actions"><Link href={`/projects/${id}/members`}>Settings</Link>{p && p.role !== "VIEWER" && <Link href={`/projects/${id}/activity`}>Activity</Link>}<Link href={`/projects/${id}/trash`}>Trash</Link></div>}
-        {canWrite && <button className="btn" onClick={() => setAdding(true)}>+ Add task</button>}
+        {/* On the Timeline a task is added under a micro achievement (or dragged in from Not in the plan yet), so this waits for List or Board. */}
+        {canWrite && <button className="btn" disabled={view === "timeline"} title={view === "timeline" ? "On the Timeline, add a task under a micro achievement. Switch to List or Board to add one here." : undefined} onClick={() => setAdding(true)}>+ Add task</button>}
       </>}>
       {archivedBanner}
       {manage && p && p.members.filter((m) => m.active).length === 1 && !nudgeOff && !nudgeSeen(p.id) && (
@@ -219,8 +225,9 @@ function Inner({ id }: { id: string }) {
         <div className="seg" role="tablist" aria-label="View">
           <button role="tab" aria-selected={view === "list"} onClick={() => setView("list")}>List</button>
           <button role="tab" aria-selected={view === "board"} onClick={() => setView("board")}>Board</button>
+          <button role="tab" aria-selected={view === "timeline"} onClick={() => setView("timeline")}>Timeline</button>
         </div>
-        {views.length > 0 && (
+        {views.length > 0 && view !== "timeline" && (
           <div className="vtabs" role="group" aria-label="Saved views">
             {views.map((v) => <button key={v.id} className="vtab" aria-pressed={activeView?.id === v.id} onClick={() => openView(v)}>{v.name}</button>)}
           </div>
@@ -228,7 +235,7 @@ function Inner({ id }: { id: string }) {
         <span className="sp" />
 
       </div>
-      {p && secs && (
+      {p && secs && view !== "timeline" && (
         <ListControls state={ls} members={p.members} onChange={setList} showGroup={view === "list"}
           found={wide && filtered ? secs.reduce((n, x) => n + x.tasks.length, 0) : null}
           onSave={view === "list" && !activeView && (filtered || ls.sort !== "date" || ls.group !== "section") ? () => setViewDialog("save") : undefined}
@@ -247,8 +254,9 @@ function Inner({ id }: { id: string }) {
           {bulk.skipped.length > 0 && <details><summary>Which tasks were skipped</summary><ul>{bulk.skipped.map((x) => <li key={x.id}>{x.title}: {x.reason}</li>)}</ul></details>}
         </div>
       )}
-      {(pr.loading || tk.loading) && !secs && <Skeleton />}
-      {secs && filtered && secs.every((x) => !x.tasks.length) && (
+      {view === "timeline" && p && <Timeline projectId={id} tick={planTick} onOpenTask={openTask} onChanged={fromPlan} />}
+      {view !== "timeline" && (pr.loading || tk.loading) && !secs && <Skeleton />}
+      {view !== "timeline" && secs && filtered && secs.every((x) => !x.tasks.length) && (
         <div className="card nomatch"><b>No tasks match</b><button className="btn ghost" onClick={() => setList({ assignee: "", flags: [], priority: "" })}>Clear filters</button></div>
       )}
 
@@ -339,13 +347,13 @@ function Inner({ id }: { id: string }) {
           onClose={() => setMoving(null)}
           onPick={(sid) => { const t = moving; setMoving(null); void moveTo(t.id, sid); }} />
       )}
-      {secs && manage && (
+      {secs && manage && view !== "timeline" && (
         <div style={{ marginTop: 16 }}>
           <button className="btn ghost" disabled={secs.length >= MAX_SECTIONS} onClick={() => setDialog({ kind: "addSection" })}>+ Add section</button>
           {secs.length >= MAX_SECTIONS && <span className="hint"> A project can have up to {MAX_SECTIONS} sections.</span>}
         </div>
       )}
-      {secs && p && p.role !== "LEADER" && <p className="hint" style={{ marginTop: 16 }}>Only the Leader and Admins can change sections.</p>}
+      {secs && p && p.role !== "LEADER" && view !== "timeline" && <p className="hint" style={{ marginTop: 16 }}>Only the Leader and Admins can change sections.</p>}
 
       {view === "list" && canWrite && sel.size > 0 && p && secs && (
         <BulkBar projectId={id} ids={[...sel]} versions={Object.fromEntries([...sel].map((t) => [t, versionOf(t)]))} people={p.members} sections={secs} onClear={() => setSel(new Set())}

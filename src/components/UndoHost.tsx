@@ -36,11 +36,11 @@ export function UndoHost() {
   }, []);
 
   const run = useCallback(async (id: string, anyway: boolean, ids?: string[]) => {
-    const r = await api<{ label: string; noticesSent: boolean; needsConfirm?: string; conflicts?: Conflict[]; changedBy?: string[]; tooOld?: boolean }>(
+    const r = await api<{ label: string; keepCase?: boolean; noticesSent: boolean; needsConfirm?: string; conflicts?: Conflict[]; changedBy?: string[]; tooOld?: boolean }>(
       "POST", ids ? "/api/actions/bulk-undo" : `/api/actions/${id}/undo`, ids ? { ids, anyway } : { anyway });
     if (r.ok) {
       setAsk(null);
-      say(`Undone: ${r.data.label.toLowerCase()}.${r.data.noticesSent ? " Notices already sent cannot be recalled." : ""}`);
+      say(`Undone: ${r.data.keepCase ? r.data.label : r.data.label.toLowerCase()}.${r.data.noticesSent ? " Notices already sent cannot be recalled." : ""}`);
       const ev = new CustomEvent("sho:undone", { cancelable: true, detail: { id } });
       if (window.dispatchEvent(ev)) setTimeout(() => window.location.reload(), 900);
     } else if (r.status === 409 && r.data.needsConfirm === "conflict") {

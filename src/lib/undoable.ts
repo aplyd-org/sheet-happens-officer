@@ -41,6 +41,7 @@ export const UNDO_LABELS: Record<string, string> = {
   "task.idea_changed": "Idea flag changed",
   "task.link_added": "Link added",
   "task.link_removed": "Link removed",
+  "plan.edit": "Plan changed",
 };
 export const isUndoable = (action: string) => action in UNDO_LABELS;
 export const UNDO_DAYS = 30;

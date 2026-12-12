@@ -126,6 +126,8 @@ export function sentence(a: Row, names: Names, now = new Date()): string {
     case "tasks.collaborations_dropped": return "took a person off tasks as a collaborator";
     case "tasks.approver_reassigned": return "moved a person's approver duties to the Leader";
     case "undo": return `undid ${q(String(f.label ?? "an action").toLowerCase())}`;
+    // Timeline (project plan): each change names itself, in the words its Undo message used.
+    case "plan.edit": return `changed the plan: ${String(f.label ?? "")}`;
     default: return "made a change";
   }
 }
