@@ -263,6 +263,18 @@ describe("workstreams: order, phase link and remove", () => {
     expect(item(await plan(), words.id)?.name).toBe(words.name);
   });
 
+  it("a bar drawn for the first time stretches to cover work already on its row", async () => {
+    // A workstream with no bar yet, and a micro achievement put on it for this week (as a drop from Not in the plan yet does).
+    const add = await edit(leader, "Added: Gamma", [{ fn: "addPlanItem", args: ["$ds", projectId, "activity", "Gamma", null, null] }]);
+    const gamma = acts(add.json as Plan).find((i) => i.name === "Gamma")!.id;
+    await edit(leader, "work", [{ fn: "addMicroInCell", args: ["$cfg", "$ds", projectId, gamma, thisWeek, "Gamma kicked off", null, {}] }]);
+    // Drawn over three weeks that have passed: it still reaches this week, and that is its plan (so it is not late).
+    const r = await edit(leader, "drawn", [{ fn: "setItemWeeks", args: ["$cfg", "$ds", projectId, gamma, thisWeek - 3, thisWeek - 1, { mode: "resize", plan: false }] }]);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const g = item(r.json as Plan, gamma) as unknown as { start: number; end: number; plannedStart: number; plannedEnd: number };
+    expect([g.start, g.end, g.plannedStart, g.plannedEnd]).toEqual([thisWeek - 3, thisWeek, thisWeek - 3, thisWeek]);
+  });
+
   it("a Viewer cannot change the order, the link or remove", async () => {
     const r = await edit(viewer, "x", [{ fn: "movePlanItem", args: ["$ds", projectId, beta, 1] }]);
     expect(r.status).toBe(403);

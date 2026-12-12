@@ -726,6 +726,19 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
     if (!n) return it.name;
     return fill(t(fixed ? `${key}_planned_msg` : `${key}_msg`), { name: it.name, shift: shiftWords(n) });
   };
+  /** Tasks by aplyd: the words after a bar's first drawing (read once the change has run): its dates, and what it stretched to cover. */
+  const drawnMsg = (id: string, a: number, b: number) => {
+    const now = s.ds.project.get(p.id)?.plan.items.find((x) => x.id === id);
+    if (!now || now.start === null || now.end === null) return '';
+    const when = range(ds.weeks[now.start].start, fridayOf(now.end));
+    if (now.start === a && now.end === b) return fill(t('ws_drawn_msg'), { name: now.name, range: when });
+    const pp = s.ds.project.get(p.id)!;
+    // Named when it is one micro achievement (else one deliverable); more than one is said in general words.
+    const ms = pp.deliverables.flatMap((x) => x.micros).filter((m) => m.activityId === id && (weekOf(m) < a || weekOf(m) > b)).map((m) => m.title);
+    const dls = pp.deliverables.filter((x) => x.activityId === id && (weekOfDate(x.baseline) < a || weekOfDate(x.baseline) > b)).map((x) => x.title);
+    const what = ms.length === 1 ? ms[0] : !ms.length && dls.length === 1 ? dls[0] : t('ws_drawn_cover_many');
+    return fill(t('ws_drawn_cover_msg'), { name: now.name, range: when, what });
+  };
   const delivDateMsg = (id: string, to: string) => {
     const dl = ds.deliverable.get(id);
     if (!dl) return '';
@@ -804,6 +817,12 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
       // Held by what is promised, done or delivered on it: the reason goes in the same bottom message.
       if (d.held && d.startAt === it.start && d.endAt === it.end) { s.notice(d.held); return; }
       const label = barMoveMsg(it, d.kind, d.startAt, d.endAt);
+      // Tasks by aplyd: a first drawing says the dates it took, and what made it reach further than drawn.
+      if (it.start === null || it.end === null) {
+        const drawn = { a: d.startAt, b: d.endAt };
+        s.edit(p.id, () => drawnMsg(it.id, drawn.a, drawn.b), (dd) => M.setItemWeeks(cfg, dd, p.id, d.itemId!, drawn.a, drawn.b, { mode: 'resize', plan }));
+        return;
+      }
       s.edit(p.id, d.held && d.clause ? `${label}, ${d.clause}` : label, (dd) => M.setItemWeeks(cfg, dd, p.id, d.itemId!, d.startAt, d.endAt, { mode: d.kind === 'move' ? 'move' : 'resize', plan }));
     }
   };

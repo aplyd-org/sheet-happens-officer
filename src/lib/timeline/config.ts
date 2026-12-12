@@ -668,6 +668,9 @@ export const DEFAULT_CONFIG: Config = {
     ws_phase_auto_tip: 'No link: it counts toward the one phase that covers its first week',
     ws_phase_msg: '{name} now counts toward {phase}',
     ws_phase_auto_msg: '{name} now counts toward the phase its dates fall in',
+    ws_drawn_msg: '{name} runs {range}',
+    ws_drawn_cover_msg: '{name} runs {range}, to cover {what}',
+    ws_drawn_cover_many: 'the work already on it',
   },
 
   levels: [

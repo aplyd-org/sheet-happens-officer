@@ -651,6 +651,12 @@ const weekOfDate = (ds: Dataset, iso: string) => {
   return i >= 0 ? i : iso < ds.weeks[0].start ? 0 : ds.weeks.length - 1;
 };
 
+/** Tasks by aplyd: the weeks of the work on a row (its micro achievements not dropped, and its deliverables). */
+export function rowWeeks(cfg: Config, ds: Dataset, p: Project, itemId: string): number[] {
+  const ms = p.deliverables.flatMap((d) => d.micros).filter((m) => m.activityId === itemId && cfg.statuses.commitment.find((x) => x.key === m.status)?.category !== 'dropped');
+  return [...ms.map((m) => anchorWeek(cfg, m) ?? m.targetWeek), ...p.deliverables.filter((d) => d.activityId === itemId).map((d) => weekOfDate(ds, d.baseline))];
+}
+
 /** Where a micro achievement sits now: the week it was done, else the latest week it was promised for; null = not promised. */
 function anchorWeek(cfg: Config, m: Micro): number | null {
   if (cfg.statuses.commitment.find((x) => x.key === m.status)?.category === 'dropped') return null;
@@ -713,6 +719,10 @@ export function setItemWeeks(cfg: Config, ds: Dataset, projectId: string, itemId
   let [a, b] = start <= end ? [clamp(start), clamp(end)] : [clamp(end), clamp(start)];
   // First drawing of a bar: these become its planned dates, free to correct until fixed.
   if (it.start === null || it.end === null) {
+    // Tasks by aplyd: a bar covers what is on it, from its first drawing too. Work already on the row (put there before
+    // the bar was drawn) stretches the drawing to reach it.
+    const on = rowWeeks(cfg, ds, p, itemId);
+    if (on.length) { a = Math.min(a, ...on); b = Math.max(b, ...on); }
     it.start = a; it.end = b; it.plannedStart = a; it.plannedEnd = b; it.drawnOn = ds.today;
     fitProjectSpan(ds, p);
     return;
