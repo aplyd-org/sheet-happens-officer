@@ -1365,7 +1365,7 @@ export function PlanGrid({ projectId, fit = false, readOnly = false, compact = f
                                       const w = weekAt(e.clientX, trackRef.current); setDrag({ kind: 'move', marker: d.id, from: w, startAt: w, endAt: w, moved: false });
                                     }}>{many && <span className="pg-mcount">{cl.items.length}</span>}</span>
                                   {!compact && (
-                                    <span className="pg-dlabel" data-id={d.id} data-planned={d.baseline} data-ready={fl.allDone ? '1' : '0'} style={cl.side === 'left' ? { right: width - left + 12 } : { left: left + 12, maxWidth: Math.max(80, width - left - 16) }} onPointerDown={(e) => e.stopPropagation()} title={many || why(cl.rep) || sameLate || !stateOn ? tip : undefined}>
+                                    <span className={`pg-dlabel ${cl.side === 'left' ? 'left' : ''}`} data-id={d.id} data-planned={d.baseline} data-ready={fl.allDone ? '1' : '0'} style={cl.side === 'left' ? { right: width - left + 12 } : { left: left + 12, maxWidth: Math.max(80, width - left - 16) }} onPointerDown={(e) => e.stopPropagation()} title={many || why(cl.rep) || sameLate || !stateOn ? tip : undefined}>
                                       {renaming === d.id
                                         ? <input autoFocus className="pg-dname-edit" defaultValue={d.title} aria-label={t('rename')}
                                             onKeyDown={(e) => { if (e.key === 'Enter') { const v = e.currentTarget.value; setRenaming(null); if (v.trim() && v !== d.title) s.edit(p.id, `${s.level('deliverable').name}: ${v}`, (dd) => M.renameItem(dd, d.id, v)); } if (e.key === 'Escape') setRenaming(null); }}

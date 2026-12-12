@@ -857,6 +857,13 @@ textarea.editinput { min-height: 64px; }
   .pg-grid > div.day.wk { border-left-color: color-mix(in srgb, var(--border) 90%, transparent); }
   .pg-grid > div.nob { border-left: 0; }
   .pg-years { display: block; padding: 4px 10px; font-size: 11px; font-weight: 650; color: var(--text-2); }
+  /* Tasks by aplyd: a label drawn left of its diamond keeps its ✎ on its far side (never over the diamond), and "+ link"
+     on a chart label is one text line high (no tall dashed box spilling onto the row below). */
+  .pg-dlabel.left .pg-ren { right: auto; left: -16px; }
+  .pg-dlabel .proofdrop { padding: 0 4px; gap: 2px; border-radius: 4px; height: 18px; line-height: 16px; }
+  .pg-dlabel .proofdrop > * { min-height: 0 !important; line-height: 16px; }
+  .pg-dlabel .proofdrop .btn { height: 16px; padding: 0 2px; font-size: 11px; }
 }
 /* While a task is pulled from the list, nothing on the page gets selected. */
 body.tl-dragging, body.tl-dragging * { user-select: none; cursor: grabbing !important; }
+
